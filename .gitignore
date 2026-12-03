@@ -1,0 +1,23 @@
+# Python virtual environments & caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+
+# Secrets & local per-project activation manifests
+.env
+.env.*
+*.pem
+client_secret*.json
+.ecosystem.json
+
+# Local personal build logs (kept on disk & linked in Obsidian, excluded from git history)
+PLAN.md
+SPEC.md
+
+# OS / Editor
+.DS_Store
+*.swp

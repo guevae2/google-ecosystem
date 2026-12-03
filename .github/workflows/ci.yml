@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      # Run ecosystem-init first so sibling ecosystem-init/.venv/bin/ecosystem-check exists on clean checkouts.
+      - name: Run ecosystem-init tests
+        run: uv --directory ecosystem-init run --frozen --python 3.12 pytest -v
+
+      - name: Run notebook-mcp-proxy tests
+        run: uv --directory notebook-mcp-proxy run --frozen --python 3.12 pytest -v
+
+      - name: Run ecosystem-hub-mcp tests
+        run: uv --directory ecosystem-hub-mcp run --frozen --python 3.12 pytest -v
+
+      - name: Check notebook-mcp-proxy credential isolation
+        run: |
+          if grep -rnE "antigravity|oauth_creds" notebook-mcp-proxy/src/; then
+            echo "ERROR: Forbidden credential reference found in notebook-mcp-proxy/src/"
+            exit 1
+          fi
+
+      - name: Check deploy-hub shell syntax
+        run: bash -n scripts/deploy-hub.sh
+
+      - name: Check repository secret hygiene
+        run: |
+          if grep -rnE --exclude-dir=.venv --exclude-dir=__pycache__ --exclude-dir=.pytest_cache \
+            "(sk-[A-Za-z0-9_-]{12,}|hf_[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{12,}|gho_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|AIza[0-9A-Za-z_-]{20,}|GOCSPX-[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{12,}|billingAccounts)" \
+            ecosystem-hub-mcp notebook-mcp-proxy ecosystem-init colab-helper scripts docs skills web-skills README.md .ecosystem.example.json; then
+            echo "ERROR: Potential secret or billing account match found."
+            exit 1
+          fi

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "project_name": "Example Project",
+  "tag": "EX",
+  "vault_root": "/path/to/Obsidian Vault",
+  "vault_project_folder": "Example Project",
+  "handoff_mode": "1A-github",
+  "hub_repo": "<owner>/agy-handoff-hub",
+  "handoff_bucket": null,
+  "drive_handoff_folder": "AGY-Handoff",
+  "gcp_project_id": null,
+  "notebook_id": null,
+  "hygiene_scheduler": "none"
+}

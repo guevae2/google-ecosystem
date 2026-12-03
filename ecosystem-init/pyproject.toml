@@ -1,0 +1,23 @@
+[project]
+name = "ecosystem-init"
+version = "0.1.0"
+description = "Per-project .ecosystem.json initializer, Obsidian scaffold generator, and portable vault checker."
+requires-python = ">=3.12,<3.14"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+ecosystem-init = "ecosystem_init.cli:main"
+ecosystem-check = "ecosystem_init.checker:main"
+ecosystem-hygiene = "ecosystem_init.hygiene:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ecosystem_init"]

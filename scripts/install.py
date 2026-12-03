@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Cross-platform one-command installer for google-ecosystem (uv sync + skills + MCP snippet)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from typing import Any
+
+PACKAGES: tuple[str, ...] = (
+    "ecosystem-init",
+    "ecosystem-hub-mcp",
+    "notebook-mcp-proxy",
+)
+
+
+def default_repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
+def default_skills_dir() -> Path:
+    return Path.home() / ".gemini" / "config" / "skills"
+
+
+def discover_managed_skills(repo_root: Path) -> list[Path]:
+    """Return sorted `<repo_root>/skills/<name>` directories containing SKILL.md."""
+    skills_root = repo_root.resolve() / "skills"
+    if not skills_root.is_dir():
+        return []
+    found: list[Path] = []
+    for entry in sorted(skills_root.iterdir(), key=lambda p: p.name):
+        if entry.is_dir() and (entry / "SKILL.md").is_file():
+            found.append(entry)
+    return found
+
+
+def sync_packages(
+    repo_root: Path,
+    *,
+    dry_run: bool = False,
+    runner: Any = subprocess.run,
+    uv_bin: str | None = None,
+) -> list[dict[str, Any]]:
+    """Run `uv --directory <pkg> sync --python 3.12` across all standalone packages."""
+    resolved_uv = uv_bin or shutil.which("uv")
+    if not resolved_uv and not dry_run:
+        raise RuntimeError(
+            "Missing 'uv' executable on PATH. Install uv first (https://docs.astral.sh/uv/)."
+        )
+    uv_cmd = resolved_uv or "uv"
+
+    results: list[dict[str, Any]] = []
+    for pkg in PACKAGES:
+        pkg_dir = (repo_root / pkg).resolve()
+        if not pkg_dir.is_dir():
+            raise RuntimeError(f"Expected package directory does not exist: {pkg_dir}")
+        cmd = [uv_cmd, "--directory", str(pkg_dir), "sync", "--python", "3.12"]
+        if not dry_run:
+            runner(cmd, check=True)
+        results.append({"package": pkg, "command": cmd, "dry_run": dry_run})
+    return results
+
+
+def _remove_existing_target(dst: Path) -> None:
+    if dst.is_symlink() or dst.is_file():
+        dst.unlink()
+    elif dst.is_dir():
+        shutil.rmtree(dst)
+
+
+def install_skills(
+    repo_root: Path,
+    skills_dir: Path,
+    *,
+    copy_mode: bool = False,
+    dry_run: bool = False,
+) -> list[dict[str, str]]:
+    """Symlink (or copy) managed Antigravity skills into skills_dir cleanly without nesting."""
+    resolved_skills_dir = skills_dir.expanduser().resolve()
+    skills_source_root = (repo_root / "skills").resolve()
+    if resolved_skills_dir == skills_source_root:
+        raise RuntimeError(
+            "Target --skills-dir must not be the repository's own skills/ directory."
+        )
+
+    managed = discover_managed_skills(repo_root)
+    if not managed:
+        raise RuntimeError(f"No managed skills found under {repo_root / 'skills'}")
+
+    if not dry_run:
+        resolved_skills_dir.mkdir(parents=True, exist_ok=True)
+
+    actions: list[dict[str, str]] = []
+    for src_dir in managed:
+        src_resolved = src_dir.resolve()
+        if not src_resolved.is_relative_to(skills_source_root):
+            raise RuntimeError(f"Refusing skill outside repository skills/: {src_resolved}")
+        dst = resolved_skills_dir / src_dir.name
+        if dst.parent.resolve() != resolved_skills_dir:
+            raise RuntimeError(f"Refusing path outside skills directory: {dst}")
+        if not dst.is_symlink() and dst.exists() and dst.resolve() == src_resolved:
+            raise RuntimeError(
+                f"Target skill path resolves to the source directory itself: {dst}"
+            )
+
+        if copy_mode:
+            if not dry_run:
+                _remove_existing_target(dst)
+                shutil.copytree(src_resolved, dst)
+            actions.append({"skill": src_dir.name, "mode": "copied", "target": str(dst)})
+            continue
+
+        already_linked = dst.is_symlink() and dst.resolve() == src_resolved
+        if already_linked:
+            actions.append({"skill": src_dir.name, "mode": "unchanged", "target": str(dst)})
+            continue
+
+        if dry_run:
+            kind = "replace-dir-with-symlink" if (dst.exists() or dst.is_symlink()) else "symlink"
+            actions.append({"skill": src_dir.name, "mode": kind, "target": str(dst)})
+            continue
+
+        # Remove any prior real directory or stale symlink first so POSIX never nests inside dst/.
+        if dst.exists() or dst.is_symlink():
+            _remove_existing_target(dst)
+
+        try:
+            os.symlink(str(src_resolved), str(dst), target_is_directory=True)
+            actions.append({"skill": src_dir.name, "mode": "symlinked", "target": str(dst)})
+        except OSError:
+            shutil.copytree(src_resolved, dst)
+            actions.append({"skill": src_dir.name, "mode": "copied-fallback", "target": str(dst)})
+
+    return actions
+
+
+def render_mcp_snippet(repo_root: Path) -> str:
+    """Return the ready-to-paste `gemini-notebook` snippet for mcp_config.json."""
+    proxy_dir = str((repo_root / "notebook-mcp-proxy").resolve())
+    snippet = {
+        "mcpServers": {
+            "gemini-notebook": {
+                "command": "uv",
+                "args": [
+                    "--directory",
+                    proxy_dir,
+                    "run",
+                    "--python",
+                    "3.12",
+                    "notebook-mcp-proxy",
+                ],
+                "env": {
+                    "NOTEBOOK_GCP_PROJECT": "<YOUR_GCP_PROJECT_ID>",
+                },
+            }
+        }
+    }
+    return json.dumps(snippet, indent=2)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="install.py",
+        description="Sync Python environments and link Antigravity skills for google-ecosystem.",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Print actions without mutating disk.")
+    parser.add_argument(
+        "--copy",
+        action="store_true",
+        help="Copy skill folders instead of symlinking into ~/.gemini/config/skills/.",
+    )
+    parser.add_argument(
+        "--skip-sync",
+        action="store_true",
+        help="Skip `uv sync` and install/update skills only.",
+    )
+    parser.add_argument(
+        "--skills-dir",
+        default=str(default_skills_dir()),
+        help="Target Antigravity skills directory (default: ~/.gemini/config/skills).",
+    )
+    parser.add_argument(
+        "--repo-root",
+        default=str(default_repo_root()),
+        help="Override google-ecosystem repository root.",
+    )
+    args = parser.parse_args(argv)
+
+    repo_root = Path(args.repo_root).expanduser().resolve()
+    skills_dir = Path(args.skills_dir).expanduser().resolve()
+
+    try:
+        if not args.skip_sync:
+            sync_res = sync_packages(repo_root, dry_run=args.dry_run)
+            for item in sync_res:
+                prefix = "[dry-run] " if args.dry_run else ""
+                print(f"{prefix}Synced {item['package']}: {' '.join(item['command'])}")
+
+        skill_res = install_skills(
+            repo_root,
+            skills_dir,
+            copy_mode=args.copy,
+            dry_run=args.dry_run,
+        )
+        for item in skill_res:
+            prefix = "[dry-run] " if args.dry_run else ""
+            print(f"{prefix}Skill {item['skill']}: {item['mode']} -> {item['target']}")
+    except (RuntimeError, subprocess.CalledProcessError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    web_skill_dir = (repo_root / "web-skills" / "ecosystem-planner").resolve()
+    print("\n--- Optional next steps ---")
+    print(f"1. Upload {web_skill_dir} once in Gemini Web App (Customize -> Skills).")
+    print("2. If using Gemini Notebook MCP, merge into ~/.gemini/config/mcp_config.json (or Antigravity mcp_config.json):")
+    print(render_mcp_snippet(repo_root))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

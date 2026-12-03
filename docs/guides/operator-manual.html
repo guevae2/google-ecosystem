@@ -1,0 +1,2875 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Google AI Ecosystem — Operator Manual &amp; Guided Setup</title>
+  <style>
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+    html {
+      scroll-behavior: smooth;
+    }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-size: 15px;
+      line-height: 1.6;
+      background-color: var(--background);
+      color: var(--foreground);
+      transition: background-color 180ms ease, color 180ms ease;
+    }
+    button, input {
+      font-family: inherit;
+    }
+    body[data-theme="warm-paper"] {
+      --background: #FAF9F6;
+      --card: #FFFFFF;
+      --content: #F3F1EC;
+      --border: #E2DED5;
+      --card-border: #EAE6DE;
+      --foreground: #18181B;
+      --muted-foreground: #52525B;
+      --code-foreground: #27272A;
+      --primary: #2563EB;
+      --primary-foreground: #FFFFFF;
+      --success: #0F766E;
+      --warning: #B45309;
+      --chart-2: #0F766E;
+      --card-shadow: 0 1px 3px rgba(24, 24, 27, 0.05);
+    }
+    body[data-theme="tokyo-obsidian"] {
+      --background: #0D0D0F;
+      --card: #13151C;
+      --content: #191C26;
+      --border: #252A38;
+      --card-border: #1F2430;
+      --foreground: #E6EDF7;
+      --muted-foreground: #96A1B8;
+      --code-foreground: #C8D7F5;
+      --primary: #7AA2F7;
+      --primary-foreground: #091124;
+      --success: #73DACA;
+      --warning: #E0AF68;
+      --chart-2: #2AC3DE;
+      --card-shadow: none;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.88em;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background-color: color-mix(in srgb, var(--content) 85%, transparent);
+      border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+      color: var(--code-foreground);
+    }
+    pre code {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      font-size: inherit;
+    }
+
+    /* Offline-safe fallback layout helpers */
+    .shell-header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background-color: color-mix(in srgb, var(--background) 92%, transparent);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .container-main {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+    .flex-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+    }
+    .trust-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .surface-card {
+      background-color: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 16px;
+      padding: 26px;
+      box-shadow: var(--card-shadow);
+      transition: border-color 150ms ease, box-shadow 150ms ease;
+    }
+    .inset-box {
+      background-color: var(--content);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .trust-card {
+      background-color: var(--content);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .trust-card.trust-ask {
+      border-color: var(--border);
+    }
+    .trust-card.trust-never {
+      border-color: var(--border);
+    }
+    .trust-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      color: var(--foreground);
+    }
+    .trust-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 13px;
+      color: var(--muted-foreground);
+    }
+    .trust-list li + li {
+      margin-top: 6px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background-color: var(--content);
+      color: var(--muted-foreground);
+    }
+    .soft-teal {
+      background-color: color-mix(in srgb, var(--primary) 13%, transparent);
+      color: var(--primary);
+      border-color: color-mix(in srgb, var(--primary) 34%, transparent);
+    }
+    .soft-terra {
+      background-color: color-mix(in srgb, var(--chart-2) 13%, transparent);
+      color: var(--chart-2);
+      border-color: color-mix(in srgb, var(--chart-2) 34%, transparent);
+    }
+    .soft-green {
+      background-color: color-mix(in srgb, var(--success) 13%, transparent);
+      color: var(--success);
+      border-color: color-mix(in srgb, var(--success) 34%, transparent);
+    }
+    .soft-amber {
+      background-color: color-mix(in srgb, var(--warning) 13%, transparent);
+      color: var(--warning);
+      border-color: color-mix(in srgb, var(--warning) 34%, transparent);
+    }
+    .nav-link {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--muted-foreground);
+      text-decoration: none;
+      padding: 6px 10px;
+      border-radius: 8px;
+      transition: color 140ms ease, background-color 140ms ease;
+    }
+    .nav-link:hover, .nav-link:focus-visible {
+      color: var(--foreground);
+      background-color: var(--content);
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+    .btn-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background-color: var(--card);
+      color: var(--foreground);
+      transition: border-color 140ms ease, background-color 140ms ease;
+    }
+    .btn-toggle:hover, .btn-toggle:focus-visible {
+      border-color: var(--primary);
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      cursor: pointer;
+      border-radius: 10px;
+      padding: 12px 18px;
+      font-size: 14px;
+      font-weight: 700;
+      border: 2px solid var(--primary);
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      transition: transform 140ms ease, filter 140ms ease, background-color 140ms ease;
+    }
+    .btn-primary:hover {
+      transform: translateY(-1px);
+      filter: brightness(1.06);
+    }
+    .btn-primary:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 3px;
+    }
+    .btn-primary[data-copied="true"] {
+      background-color: var(--success);
+      border-color: var(--success);
+    }
+    .track-btn {
+      flex: 1 1 280px;
+      text-align: left;
+      cursor: pointer;
+      border-radius: 14px;
+      padding: 20px;
+      border: 1px solid var(--card-border);
+      background-color: var(--card);
+      color: var(--foreground);
+      box-shadow: var(--card-shadow);
+      transition: border-color 160ms ease, box-shadow 160ms ease, transform 150ms ease;
+    }
+    .track-btn:hover {
+      transform: translateY(-1px);
+      border-color: var(--primary);
+    }
+    .track-btn[aria-selected="true"] {
+      border: 2px solid var(--primary);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 16%, transparent);
+    }
+    .track-panel[hidden] {
+      display: none;
+    }
+    .paste-hero-box {
+      background-color: color-mix(in srgb, var(--primary) 5%, var(--content));
+      border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border));
+      border-radius: 12px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+    .chrome-box {
+      background-color: var(--content);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .chrome-card {
+      background-color: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    details.inspect-box, details.advanced-cli {
+      background-color: var(--content);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      margin-top: 12px;
+    }
+    details.inspect-box > summary, details.advanced-cli > summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--foreground);
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    details.inspect-box > summary::-webkit-details-marker,
+    details.advanced-cli > summary::-webkit-details-marker {
+      display: none;
+    }
+    details > summary::after {
+      content: "Expand ▾";
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--primary);
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    details[open] > summary::after {
+      content: "Hide ▴";
+    }
+    .code-wrap {
+      position: relative;
+      background-color: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-top: 10px;
+    }
+    .code-wrap pre {
+      margin: 0;
+      padding-right: 76px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--code-foreground);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .copy-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background-color: var(--content);
+      color: var(--foreground);
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .copy-btn:hover, .copy-btn:focus-visible {
+      border-color: var(--primary);
+      color: var(--primary);
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+    .copy-btn[data-copied="true"] {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .step-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      flex-shrink: 0;
+    }
+    .muted {
+      color: var(--muted-foreground);
+    }
+    .hidden-icon {
+      display: none;
+    }
+
+    /* Use-Case Playbook Tabs & Interactive Closed-Loop Player */
+    .uc-tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .uc-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      cursor: pointer;
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      border: 1px solid var(--card-border);
+      background-color: var(--card);
+      color: var(--foreground);
+      transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+    }
+    .uc-tab:hover {
+      border-color: var(--primary);
+      transform: translateY(-1px);
+    }
+    .uc-tab[aria-selected="true"] {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .uc-panel[hidden] {
+      display: none;
+    }
+    .mini-trust {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .mode-tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin: 12px 0;
+    }
+    .mode-tab {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 13px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background-color: var(--content);
+      color: var(--foreground);
+      transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+    }
+    .mode-tab:hover, .mode-tab:focus-visible {
+      border-color: var(--primary);
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+    .mode-tab[aria-selected="true"] {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .player-shell {
+      background-color: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      padding: 18px;
+      margin-top: 24px;
+    }
+    .action-strip {
+      margin-top: 12px;
+      padding: 13px 15px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background-color: var(--content);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .typing-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 8px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background-color: var(--background);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      color: var(--code-foreground);
+      min-height: 40px;
+    }
+    .caret {
+      display: inline-block;
+      width: 2px;
+      height: 14px;
+      background-color: var(--primary);
+      vertical-align: middle;
+      margin-left: 2px;
+      animation: caretBlink 0.8s steps(2, start) infinite;
+    }
+    @keyframes caretBlink {
+      to { opacity: 0; }
+    }
+    .badge-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .timeline-track {
+      height: 6px;
+      width: 100%;
+      border-radius: 999px;
+      background-color: var(--card);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .timeline-fill {
+      height: 100%;
+      width: 16%;
+      background-color: var(--primary);
+      transition: width 260ms ease;
+    }
+    .stage-box {
+      margin-top: 12px;
+      border-radius: 12px;
+      border: 1px solid var(--card-border);
+      background-color: var(--content);
+      padding: 14px;
+    }
+    .loop-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .svg-node {
+      opacity: 0;
+      transform: scale(0.95);
+      transform-box: fill-box;
+      transform-origin: center;
+      transition: opacity 300ms ease, transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .svg-node.is-revealed {
+      opacity: 1;
+      transform: scale(1);
+    }
+    .node-halo {
+      opacity: 0;
+      transition: opacity 220ms ease;
+    }
+    .svg-node.is-active .node-halo {
+      opacity: 0.3;
+    }
+    .svg-edge {
+      opacity: 0;
+      transition: opacity 220ms ease;
+    }
+    .svg-edge.is-revealed {
+      opacity: 1;
+    }
+    .svg-lbl {
+      opacity: 0;
+      transition: opacity 240ms ease;
+    }
+    .svg-lbl.is-revealed {
+      opacity: 1;
+    }
+    .brakes-bar {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px dashed var(--border);
+      background-color: color-mix(in srgb, var(--card) 75%, var(--background));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12px;
+    }
+    .brake-pill {
+      opacity: 0.55;
+      transition: opacity 200ms ease, border-color 200ms ease, background-color 200ms ease;
+    }
+    .brake-pill.is-engaged {
+      opacity: 1;
+      background-color: color-mix(in srgb, var(--success) 15%, transparent);
+      color: var(--success);
+      border-color: color-mix(in srgb, var(--success) 45%, transparent);
+    }
+    .player-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+    .btn-player {
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background-color: var(--content);
+      color: var(--foreground);
+      transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+    }
+    .btn-player:hover, .btn-player:focus-visible {
+      border-color: var(--primary);
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+    .btn-player[aria-pressed="true"] {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .step-dots {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .step-dot {
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 700;
+      min-width: 26px;
+      height: 26px;
+      padding: 0 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background-color: var(--content);
+      color: var(--foreground);
+    }
+    .step-dot[aria-current="step"] {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+
+    /* Searchable Troubleshooting FAQ */
+    .faq-toolbar {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .faq-search-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .faq-search {
+      flex: 1 1 280px;
+      min-width: 220px;
+      padding: 10px 13px;
+      font-size: 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background-color: var(--background);
+      color: var(--foreground);
+    }
+    .faq-search::placeholder {
+      color: var(--muted-foreground);
+      opacity: 0.85;
+    }
+    .faq-search:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+      border-color: var(--primary);
+    }
+    .faq-cats {
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .faq-cat-btn {
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background-color: var(--content);
+      color: var(--foreground);
+      transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+    }
+    .faq-cat-btn:hover, .faq-cat-btn:focus-visible {
+      border-color: var(--primary);
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+    .faq-cat-btn[aria-pressed="true"] {
+      background-color: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+    .faq-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    details.faq-item {
+      background-color: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 15px 18px;
+      box-shadow: var(--card-shadow);
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    details.faq-item[hidden], .faq-empty[hidden] {
+      display: none;
+    }
+    details.faq-item[open] {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 16%, transparent);
+    }
+    details.faq-item > summary {
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--foreground);
+    }
+    details.faq-item > summary::-webkit-details-marker {
+      display: none;
+    }
+    .faq-q-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .faq-body {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 14px;
+      color: var(--muted-foreground);
+    }
+    .faq-body p {
+      margin: 0 0 8px;
+    }
+    .faq-body p:last-child {
+      margin-bottom: 0;
+    }
+    .faq-empty {
+      padding: 16px;
+      border-radius: 12px;
+      border: 1px dashed var(--border);
+      background-color: var(--content);
+      text-align: center;
+      font-size: 14px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+      .svg-node {
+        transform: none;
+      }
+    }
+    @media print {
+      .shell-header, .copy-btn, .btn-primary, .player-controls, .faq-toolbar, .faq-empty {
+        display: none !important;
+      }
+      .track-panel[hidden], .uc-panel[hidden], details.faq-item[hidden] {
+        display: block !important;
+      }
+      details {
+        display: block;
+      }
+    }
+  </style>
+</head>
+<body data-theme="warm-paper">
+  <!-- Sticky Header -->
+  <header class="shell-header">
+    <div class="container-main flex-row" style="padding-top: 12px; padding-bottom: 12px;">
+      <div class="flex-row" style="gap: 10px;">
+        <span class="pill soft-teal">Operator Manual</span>
+        <strong style="font-size: 16px; letter-spacing: -0.01em;">Google AI Ecosystem</strong>
+      </div>
+
+      <nav class="flex-row" aria-label="Manual sections" style="gap: 4px;">
+        <a class="nav-link" href="#setup-tracks">Guided Setup</a>
+        <a class="nav-link" href="#bridge-compare">Drive vs. Cloud Run</a>
+        <a class="nav-link" href="#playbooks">Playbooks</a>
+        <a class="nav-link" href="#faq">FAQ</a>
+        <button id="theme-toggle" class="btn-toggle" type="button" aria-label="Toggle color theme">
+          <svg id="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="icon-moon" class="hidden-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"></path>
+          </svg>
+          <span id="theme-label">Dark Mode</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container-main" style="padding-top: 28px; padding-bottom: 56px;">
+    <!-- Hero -->
+    <section class="surface-card" style="margin-bottom: 24px;">
+      <div class="flex-row" style="align-items: flex-start;">
+        <div style="flex: 1 1 520px;">
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+            <span class="pill soft-green">1-Paste Antigravity Setup</span>
+            <span class="pill">Install Once, Use on Every Project</span>
+            <span class="pill">$0 GitHub / HF / Drive or Cloud Run</span>
+          </div>
+          <h1 style="margin: 0 0 10px; font-size: 28px; line-height: 1.25; letter-spacing: -0.02em;">
+            Set Up Your AI Workspace in One Paste
+          </h1>
+          <p class="muted" style="margin: 0; max-width: 70ch;">
+            No wrestling with long terminal commands. Pick whether you are starting fresh or connecting an active
+            project, review the plain-English Trust Summary, paste one prompt into Antigravity IDE, and let it walk
+            you through every step safely.
+          </p>
+        </div>
+        <div class="inset-box" style="flex: 0 1 330px;">
+          <div style="font-size: 13px; font-weight: 700; margin-bottom: 6px;">Quick Decision Rule</div>
+          <div class="muted" style="font-size: 13px;">
+            <div><strong>Brand-new folder?</strong> Pick <em>Category A</em> below.</div>
+            <div style="margin-top: 4px;"><strong>Already building or finished?</strong> Pick <em>Category B (Zero-Touch)</em> so active files and Master notes stay untouched.</div>
+          </div>
+        </div>
+      </div>
+      <div class="inset-box" style="margin-top: 14px; font-size: 13px;">
+        <strong>Prerequisites:</strong> <code>git</code>, <code>uv</code> (Python 3.12), <strong>Antigravity IDE</strong>, and <strong>Obsidian</strong>
+        <em>(or any plain Markdown folder — VS Code, Logseq, or <code>docs/</code>)</em>.
+        Source repo: <code>https://github.com/guevae2/google-ecosystem</code>
+      </div>
+    </section>
+
+    <!-- Section 1: 2-Category Guided Setup Switcher -->
+    <section id="setup-tracks" style="margin-bottom: 28px;">
+      <div style="margin-bottom: 14px;">
+        <h2 style="margin: 0 0 4px; font-size: 21px;">1. Pick Your Situation</h2>
+        <p class="muted" style="margin: 0; font-size: 14px;">
+          Antigravity handles installation, vault collision checks, and verification interactively inside your project window—and asks before making changes.
+        </p>
+      </div>
+
+      <!-- Track Selector Tabs -->
+      <div role="tablist" aria-label="Setup Categories" style="display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 18px;">
+        <button
+          id="tab-track-new"
+          class="track-btn"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="panel-track-new"
+          data-track="track-new"
+        >
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+            <span class="pill soft-teal">Category A</span>
+            <span class="muted" style="font-size: 12px;">Empty or brand-new repo</span>
+          </div>
+          <div style="font-size: 17px; font-weight: 700; margin-bottom: 4px;">Brand-New Project Setup</div>
+          <div class="muted" style="font-size: 13px;">
+            Starting from scratch. Antigravity checks if tools are installed, scans your vault for name clashes, creates a tagged Obsidian folder, and verifies setup.
+          </div>
+        </button>
+
+        <button
+          id="tab-track-existing"
+          class="track-btn"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-track-existing"
+          data-track="track-existing"
+        >
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+            <span class="pill soft-terra">Category B · Zero-Touch</span>
+            <span class="muted" style="font-size: 12px;">Live / mid-build / post-build</span>
+          </div>
+          <div style="font-size: 17px; font-weight: 700; margin-bottom: 4px;">Integrating an Existing Live Project</div>
+          <div class="muted" style="font-size: 13px;">
+            Already writing code or keeping Obsidian notes. Antigravity links your project externally with <strong>0 files changed</strong> in your repo or existing Master/Diary notes.
+          </div>
+        </button>
+      </div>
+
+      <!-- Track A Panel: Brand-New Project -->
+      <div id="panel-track-new" class="track-panel surface-card" role="tabpanel" aria-labelledby="tab-track-new">
+        <div class="flex-row" style="margin-bottom: 14px;">
+          <h3 style="margin: 0; font-size: 18px;">Track A — Brand-New Project (Antigravity Guided)</h3>
+          <span class="pill soft-teal">Creates <code>.ecosystem.json</code> + Tagged Vault Folder</span>
+        </div>
+
+        <!-- 3-Part Trust Summary -->
+        <div style="font-size: 13px; font-weight: 700; margin-bottom: 8px;">What You Are Pasting — Trust Summary</div>
+        <div class="trust-grid" aria-label="Track A Trust Summary">
+          <div class="trust-card">
+            <div class="trust-title">
+              <span class="pill soft-teal">Will Do</span>
+              <span>How Antigravity helps</span>
+            </div>
+            <ul class="trust-list">
+              <li>Checks whether <code>google-ecosystem</code> skills and environments are installed locally (and runs <code>scripts/install.py</code> once if needed).</li>
+              <li>Scans your whole Obsidian vault for duplicate filenames, creates <code>.ecosystem.json</code>, and scaffolds your tagged project folder.</li>
+              <li>Runs <code>ecosystem-check</code> at the end to confirm links and safety rules pass.</li>
+            </ul>
+          </div>
+
+          <div class="trust-card trust-ask">
+            <div class="trust-title">
+              <span class="pill soft-amber">Will Ask First</span>
+              <span>Nothing guessed silently</span>
+            </div>
+            <ul class="trust-list">
+              <li>Your project name and short 2–5 letter tag (for example, <code>EX</code>).</li>
+              <li>Your local Obsidian Vault folder path.</li>
+              <li>Whether you want <strong>GitHub (<code>1A-github</code>)</strong>, <strong>Hugging Face (<code>1A-hf</code>)</strong>, <strong>Cloud Run (<code>1A-cloudrun</code>)</strong>, or the <strong>$0 Google Drive (<code>1B</code>)</strong> bridge (plus optional <code>--hub-repo</code> and Gemini Notebook ID).</li>
+            </ul>
+          </div>
+
+          <div class="trust-card trust-never">
+            <div class="trust-title">
+              <span class="pill soft-green">Never Touches</span>
+              <span>Strict guardrails</span>
+            </div>
+            <ul class="trust-list">
+              <li>Never deletes Obsidian notes (uses non-destructive <code>old/</code> archiving only).</li>
+              <li>Never writes secrets, API keys, or banned AI model words into notes or Git.</li>
+              <li>Never deploys Google Cloud resources without showing you a <code>--dry-run</code> first.</li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Primary 1-Paste CTA + Full Prompt Inspector -->
+        <div class="paste-hero-box">
+          <div class="flex-row">
+            <div style="flex: 1 1 360px;">
+              <div style="font-size: 16px; font-weight: 700; margin-bottom: 4px;">Ready? Copy &amp; Paste Into Antigravity IDE</div>
+              <div class="muted" style="font-size: 13px;">
+                Open your new project folder in Antigravity IDE → start a chat → Paste (<code>Ctrl+V</code> / <code>Cmd+V</code>) → press Enter.
+              </div>
+            </div>
+            <button
+              class="btn-primary"
+              type="button"
+              data-copy-target="prompt-track-new"
+              aria-label="Copy Track A Antigravity setup prompt"
+            >
+              Copy Setup Prompt for Antigravity
+            </button>
+          </div>
+
+          <details class="inspect-box">
+            <summary>Inspect full instructions before copying (100% transparent)</summary>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy inspected Track A prompt">Copy</button>
+              <pre id="prompt-track-new">Set up this brand-new repository with Google AI Ecosystem v2 step by step, asking me before making changes or deploying cloud resources:
+
+1. Check if `~/.gemini/config/skills/ecosystem-loop` exists and find my local `google-ecosystem` clone. If missing, ask me for the clone folder (or ask before cloning `https://github.com/guevae2/google-ecosystem.git`) and guide me to run `python3 &lt;ecosystem-repo&gt;/scripts/install.py`.
+2. Ask me to confirm:
+   - Project Name (human title) and unique 2-5 uppercase letter `&lt;TAG&gt;`
+   - Local Obsidian Vault (or plain Markdown folder) root path
+   - Handoff bridge choice: `1A-github` (private GitHub hub repo `&lt;you&gt;/agy-handoff-hub`), `1A-hf` (private HF Dataset hub), `1A-cloudrun`, or `1B` ($0 Drive `AGY-Handoff` global fallback)
+   - Optional Hub Repo (`--hub-repo &lt;you&gt;/agy-handoff-hub`) and Gemini Notebook URL or ID
+3. Run `uv --directory &lt;ecosystem-repo&gt;/ecosystem-init run --python 3.12 ecosystem-init --repo "&lt;OPEN_WORKSPACE&gt;" --project "&lt;PROJECT&gt;" --tag "&lt;TAG&gt;" --vault "&lt;VAULT&gt;" --handoff-mode &lt;1A-github|1A-hf|1A-cloudrun|1B&gt; [--hub-repo "&lt;OWNER/REPO&gt;"]` (after confirming inputs) and verify zero vault collisions.
+4. Run `ecosystem-check` to confirm `OK`, then tell me the 2 quick browser clicks in Chrome to connect `web-skills/ecosystem-planner/SKILL.md`.
+5. Guardrails: if I later choose Cloud Run (`scripts/deploy-hub.sh`), show `--dry-run` first; never delete vault files; never put secrets or banned AI model words in Obsidian prose.</pre>
+            </div>
+          </details>
+        </div>
+
+        <!-- Only 2 Clicks in Chrome -->
+        <div class="chrome-box">
+          <div style="font-size: 14px; font-weight: 700; margin-bottom: 10px;">The Only 2 Quick Clicks You Do in Chrome</div>
+          <div class="grid-2">
+            <div class="chrome-card">
+              <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px;">
+                <span class="step-badge">1</span>
+                <strong>Upload Planner Skill (One-Time)</strong>
+              </div>
+              <p class="muted" style="margin: 0; font-size: 13px;">
+                Open <code>gemini.google.com/customize/skills</code> and upload <code>web-skills/ecosystem-planner/SKILL.md</code>. Works across all projects.
+              </p>
+            </div>
+            <div class="chrome-card">
+              <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px;">
+                <span class="step-badge">2</span>
+                <strong>Pick Your Handoff Bridge</strong>
+              </div>
+              <p class="muted" style="margin: 0; font-size: 13px;">
+                <strong>GitHub (<code>1A-github</code>):</strong> Add <code>https://api.githubcopilot.com/mcp/</code> in <code>gemini.google.com/customize/connectors</code> via a 30-sec GitHub OAuth App.
+                <strong>HF (<code>1A-hf</code>):</strong> Add <code>https://huggingface.co/mcp</code> in 1 click.
+                <strong>Drive (<code>1B</code>):</strong> Create Drive folder <code>AGY-Handoff</code>.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsed Advanced Manual CLI -->
+        <details class="advanced-cli">
+          <summary>Advanced: Prefer running terminal commands manually?</summary>
+          <div style="padding-top: 10px;">
+            <p class="muted" style="margin: 0 0 8px; font-size: 13px;">
+              Use these verified commands if you prefer running setup directly in a shell without Antigravity orchestration:
+            </p>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy Track A install command">Copy</button>
+              <pre>git clone https://github.com/guevae2/google-ecosystem.git ~/tools/google-ecosystem
+python3 ~/tools/google-ecosystem/scripts/install.py</pre>
+            </div>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy Track A ecosystem-init command">Copy</button>
+              <pre>uv --directory ~/tools/google-ecosystem/ecosystem-init run --python 3.12 ecosystem-init \
+  --repo ~/projects/example-app \
+  --project "Example App" \
+  --tag EX \
+  --vault ~/Documents/"Obsidian Vault" \
+  --handoff-mode 1A-github \
+  --hub-repo &lt;you&gt;/agy-handoff-hub</pre>
+            </div>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy Track A pull command">Copy</button>
+              <pre># Pull approved plans (with -YYYYMMDD-HHMM suffix) into Obsidian _Handoff/:
+uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --python 3.12 handoff-sync pull \
+  --github-repo &lt;you&gt;/agy-handoff-hub \
+  --dest ~/Documents/"Obsidian Vault"/_Handoff \
+  --doc-check
+# (Or swap --github-repo for --hf-repo &lt;you&gt;/agy-handoff-hub or --bucket agy-handoff-&lt;gcp-project-id&gt; --include-inbox)</pre>
+            </div>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy Track A deploy-hub command">Copy</button>
+              <pre># Optional Cloud Run Hub (1A-cloudrun, preview first with --dry-run):
+PROJECT_ID=&lt;gcp-project-id&gt; ALLOWED_EMAIL=&lt;you@example.com&gt; \
+OAUTH_CLIENT_ID=&lt;web-oauth-client-id&gt; \
+OAUTH_CLIENT_SECRET_FILE=~/secret.txt \
+  ~/tools/google-ecosystem/scripts/deploy-hub.sh --dry-run</pre>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Track B Panel: Existing Live / Mid-Build / Post-Build Project -->
+      <div id="panel-track-existing" class="track-panel surface-card" role="tabpanel" aria-labelledby="tab-track-existing" hidden>
+        <div class="inset-box soft-green" style="margin-bottom: 16px;">
+          <strong>Zero-Touch Safety Guarantee:</strong> External registration writes <em>only</em> to <code>~/.config/google-ecosystem/projects.json</code>.
+          <strong>0 files</strong> are created or edited inside your active codebase or your existing Obsidian <code>Master</code> / <code>Start here</code> / <code>Diary</code> notes.
+          Synced web plans land strictly inside <code>_Handoff/</code>.
+        </div>
+
+        <div class="flex-row" style="margin-bottom: 14px;">
+          <h3 style="margin: 0; font-size: 18px;">Track B — Existing Live, Mid-Build, or Post-Build Project (Antigravity Guided)</h3>
+          <span class="pill soft-terra">Zero-Touch External Registry + Live Snapshot</span>
+        </div>
+
+        <!-- 3-Part Trust Summary -->
+        <div style="font-size: 13px; font-weight: 700; margin-bottom: 8px;">What You Are Pasting — Trust Summary</div>
+        <div class="trust-grid" aria-label="Track B Trust Summary">
+          <div class="trust-card">
+            <div class="trust-title">
+              <span class="pill soft-teal">Will Do</span>
+              <span>How Antigravity helps</span>
+            </div>
+            <ul class="trust-list">
+              <li>Checks installed skills (or helps run <code>scripts/install.py</code> once) and reads <code>projects.json</code> safely.</li>
+              <li>Registers your live repo + existing Obsidian folder externally via <code>ecosystem-init --register-only</code> (including optional <code>--alias</code> names).</li>
+              <li>Drafts a concise 1-page Snapshot (<code>&lt;= 16 KiB</code>) for your review before publishing to the Hub or Notebook.</li>
+            </ul>
+          </div>
+
+          <div class="trust-card trust-ask">
+            <div class="trust-title">
+              <span class="pill soft-amber">Will Ask First</span>
+              <span>You approve every detail</span>
+            </div>
+            <ul class="trust-list">
+              <li>Your canonical project name (and any alternative repo/folder nicknames as <code>--alias</code>).</li>
+              <li>A unique 2–5 letter tag and the exact name of your existing Obsidian project folder.</li>
+              <li>Optional Gemini Notebook ID and final review of the Snapshot text before pushing.</li>
+            </ul>
+          </div>
+
+          <div class="trust-card trust-never">
+            <div class="trust-title">
+              <span class="pill soft-green">Never Touches</span>
+              <span>100% non-invasive</span>
+            </div>
+            <ul class="trust-list">
+              <li>Creates <strong>0</strong> <code>.ecosystem.json</code> or new files inside your live repository.</li>
+              <li>Modifies <strong>0</strong> existing Obsidian <code>Master</code>, <code>Start here</code>, or <code>Diary</code> notes.</li>
+              <li>Deletes <strong>0</strong> files anywhere; future pulled plans go strictly into <code>_Handoff/</code>.</li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Primary 1-Paste CTA + Full Prompt Inspector -->
+        <div class="paste-hero-box">
+          <div class="flex-row">
+            <div style="flex: 1 1 360px;">
+              <div style="font-size: 16px; font-weight: 700; margin-bottom: 4px;">Ready? Copy &amp; Paste Into Your Live Project Window</div>
+              <div class="muted" style="font-size: 13px;">
+                Open your existing project window in Antigravity IDE → start a chat → Paste (<code>Ctrl+V</code> / <code>Cmd+V</code>) → press Enter.
+              </div>
+            </div>
+            <button
+              class="btn-primary"
+              type="button"
+              data-copy-target="prompt-track-existing"
+              aria-label="Copy Track B zero-touch Antigravity setup prompt"
+            >
+              Copy Zero-Touch Setup Prompt for Antigravity
+            </button>
+          </div>
+
+          <details class="inspect-box">
+            <summary>Inspect full instructions before copying (100% transparent)</summary>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy inspected Track B prompt">Copy</button>
+              <pre id="prompt-track-existing">Connect this active repository to Google AI Ecosystem v2 in strict ZERO-TOUCH mode (do NOT create `.ecosystem.json` or modify any code file or existing Master/Diary/Start here Obsidian note):
+
+1. Check if `~/.gemini/config/skills/ecosystem-loop` is installed and locate my local `google-ecosystem` clone; if missing, ask before cloning `https://github.com/guevae2/google-ecosystem.git` and help me run `python3 &lt;ecosystem-repo&gt;/scripts/install.py`.
+2. Read `~/.config/google-ecosystem/projects.json` first (prefer any canonical entry without `alias_of`). If this repo is not registered yet, ask me to confirm:
+   - Canonical Project Name and optional short `--alias` names
+   - Unique 2-5 uppercase letter `&lt;TAG&gt;`
+   - Local Obsidian Vault (or plain Markdown folder) root path and existing `--vault-folder` name
+   - Handoff mode (`1A-github`, `1A-hf`, `1A-cloudrun`, or `1B` Drive) + optional `--hub-repo &lt;you&gt;/agy-handoff-hub` + optional `--notebook-id`
+3. After my confirmation, run:
+   `uv --directory &lt;ecosystem-repo&gt;/ecosystem-init run --python 3.12 ecosystem-init --register-only --repo "&lt;OPEN_WORKSPACE&gt;" --project "&lt;PROJECT&gt;" [--alias "&lt;ALT&gt;"] --tag "&lt;TAG&gt;" --vault "&lt;VAULT&gt;" --vault-folder "&lt;FOLDER&gt;" --handoff-mode &lt;MODE&gt; [--hub-repo "&lt;OWNER/REPO&gt;"] [--notebook-id "&lt;ID&gt;"]`
+   Confirm `git status` shows 0 files added/changed in my repo and 0 existing Obsidian notes touched.
+4. Draft a clean 1-page read-only Snapshot (&lt;= 16 KiB, zero secrets, zero banned AI model words in prose), show it to me for approval, then publish via `handoff-sync push-snapshot` (updates `projects/INDEX.md` + `projects/&lt;slug&gt;/snapshot.md` on GitHub/HF hubs).
+5. Remind me of the 2 quick clicks in Chrome so `@GitHub MCP Server`, `@Hugging Face`, or Cloud Run can read live status and save `-YYYYMMDD-HHMM.md` plans cleanly.</pre>
+            </div>
+          </details>
+        </div>
+
+        <!-- Only 2 Clicks in Chrome -->
+        <div class="chrome-box">
+          <div style="font-size: 14px; font-weight: 700; margin-bottom: 10px;">The Only 2 Quick Clicks You Do in Chrome</div>
+          <div class="grid-2">
+            <div class="chrome-card">
+              <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px;">
+                <span class="step-badge">1</span>
+                <strong>Ensure Planner Skill Is Uploaded</strong>
+              </div>
+              <p class="muted" style="margin: 0; font-size: 13px;">
+                If you have not done so yet, upload <code>web-skills/ecosystem-planner/SKILL.md</code> once under <code>gemini.google.com/customize/skills</code>.
+              </p>
+            </div>
+            <div class="chrome-card">
+              <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px;">
+                <span class="step-badge">2</span>
+                <strong>Attach Notebook &amp; Bind <code>@Connector</code></strong>
+              </div>
+              <p class="muted" style="margin: 0; font-size: 13px;">
+                Open a Gemini chat, attach your Notebook via <strong>+ → NotebookLM</strong>, and type <code>@</code> to select <strong>GitHub MCP Server</strong>, <strong>Hugging Face</strong>, or Cloud Run (or save drafts to Drive <code>AGY-Handoff</code>).
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsed Advanced Manual CLI -->
+        <details class="advanced-cli">
+          <summary>Advanced: Prefer running terminal commands manually?</summary>
+          <div style="padding-top: 10px;">
+            <p class="muted" style="margin: 0 0 8px; font-size: 13px;">
+              Verified zero-touch CLI commands and coordinator prompt for manual operators:
+            </p>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy Track B register-only command">Copy</button>
+              <pre>uv --directory ~/tools/google-ecosystem/ecosystem-init run --python 3.12 ecosystem-init \
+  --register-only \
+  --repo ~/projects/live-repo \
+  --project "Live Project (Folder Name)" \
+  --alias "live-repo" \
+  --alias "Folder Name" \
+  --tag LP \
+  --vault ~/Documents/"Obsidian Vault" \
+  --vault-folder "Existing Obsidian Folder" \
+  --handoff-mode 1A-github \
+  --hub-repo &lt;you&gt;/agy-handoff-hub \
+  --notebook-id "&lt;OPTIONAL_NOTEBOOK_ID&gt;"</pre>
+            </div>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy Track B push-snapshot command">Copy</button>
+              <pre>uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --python 3.12 handoff-sync push-snapshot \
+  --github-repo &lt;you&gt;/agy-handoff-hub \
+  --project "Live Project (Folder Name)" \
+  --tag LP \
+  --file /tmp/lp_snapshot.md \
+  --git-sha "$(git -C ~/projects/live-repo rev-parse --short HEAD 2&gt;/dev/null || echo non-git)"</pre>
+            </div>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy ecosystem-loop short prompt">Copy</button>
+              <pre>/ecosystem-loop
+Read ~/.config/google-ecosystem/projects.json for my active repo (pick the canonical entry without alias_of). Keep existing repo and Master/Diary files untouched; land pulled plans only in _Handoff/.</pre>
+            </div>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy Gemini Web App prompt">Copy</button>
+              <pre>@&lt;HubConnector&gt; read projects/INDEX.md and projects/&lt;project-slug&gt;/snapshot.md in &lt;you&gt;/agy-handoff-hub, draft "&lt;Plan Title&gt;" as status="draft" first with a -YYYYMMDD-HHMM suffix, and wait for my approval.</pre>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <!-- Bridge Choice Comparison: GitHub, Hugging Face, GCP Cloud Run, Google Drive -->
+      <div id="bridge-compare" class="surface-card" style="margin-top: 18px;">
+        <div class="flex-row" style="margin-bottom: 14px;">
+          <div>
+            <h3 style="margin: 0 0 4px; font-size: 18px;">Choose Your Handoff Bridge: GitHub · Hugging Face · GCP · Drive</h3>
+            <p class="muted" style="margin: 0; font-size: 13px;">
+              Sorted from most readable &amp; zero-server to managed GCP and worldwide Drive fallback. Private hub repos isolate each project under <code>projects/&lt;slug&gt;/</code> with <code>projects/INDEX.md</code> and <code>-YYYYMMDD-HHMM</code> plan filenames—while keeping code repos 100% Zero-Touch. (<strong>Obsidian is optional:</strong> any plain Markdown folder works identically.)
+            </p>
+          </div>
+          <span class="pill">All 4 paths share the exact same skills</span>
+        </div>
+
+        <div class="grid-2">
+          <div class="inset-box">
+            <div class="flex-row" style="margin-bottom: 8px;">
+              <strong style="font-size: 15px;">1 · Private GitHub Hub Repo (<code>1A-github</code>) ★</strong>
+              <span class="pill soft-green">$0 · Zero servers · Best readability</span>
+            </div>
+            <p class="muted" style="margin: 0 0 8px; font-size: 13px;">
+              <strong>Best for:</strong> Clean Markdown UI, full git diff tracking, and isolated <code>projects/&lt;slug&gt;/</code> folders without GCP setup.<br/>
+              <strong>Walkthrough:</strong> Create private <code>&lt;you&gt;/agy-handoff-hub</code>. In Chrome <code>+ Custom</code>, enter <code>https://api.githubcopilot.com/mcp/</code> → <strong>Copy redirect URI</strong> → register a 30-sec GitHub OAuth App at <code>github.com/settings/applications/new</code> (leave wildcard unchecked, keep <em>Expire user access tokens</em> checked), paste ID + Secret, and sync locally with <code>handoff-sync pull --github-repo</code>.
+            </p>
+          </div>
+
+          <div class="inset-box">
+            <div class="flex-row" style="margin-bottom: 8px;">
+              <strong style="font-size: 15px;">2 · Hugging Face Dataset Hub (<code>1A-hf</code>) ★</strong>
+              <span class="pill soft-green">$0 · 1-Click OAuth · ML &amp; Colab</span>
+            </div>
+            <p class="muted" style="margin: 0 0 8px; font-size: 13px;">
+              <strong>Best for:</strong> Fastest 1-click OAuth connector + Colab ML runs stored cleanly under <code>projects/&lt;slug&gt;/runs/</code>.<br/>
+              <strong>Walkthrough:</strong> Create private Dataset repo <code>&lt;you&gt;/agy-handoff-hub</code>. In Chrome <code>+ Custom</code>, enter <code>https://huggingface.co/mcp</code> and sign in once (grants <code>create_repo</code>, <code>hf_fs</code>, <code>hf_fs_write</code>). Sync locally with <code>handoff-sync pull --hf-repo</code>.
+            </p>
+          </div>
+
+          <div class="inset-box">
+            <div class="flex-row" style="margin-bottom: 8px;">
+              <strong style="font-size: 15px;">3 · GCP Cloud Run Hub MCP (<code>1A-cloudrun</code>)</strong>
+              <span class="pill soft-teal">$0 Always-Free (~$0.12/mo secrets)</span>
+            </div>
+            <p class="muted" style="margin: 0 0 8px; font-size: 13px;">
+              <strong>Best for:</strong> Strict <strong>write-time</strong> server linter before bytes touch storage + GCS OAuth DCR.<br/>
+              <strong>Walkthrough:</strong> Run <code>scripts/deploy-hub.sh --dry-run</code> then deploy (<code>BASE_URL</code> + Google OAuth Web Client), connect in Chrome via DCR, and sync with <code>handoff-sync pull --bucket ... --include-inbox</code>.
+            </p>
+          </div>
+
+          <div class="inset-box">
+            <div class="flex-row" style="margin-bottom: 8px;">
+              <strong style="font-size: 15px;">4 · Google Drive Bridge (<code>1B</code>)</strong>
+              <span class="pill soft-green">$0 · Works worldwide</span>
+            </div>
+            <p class="muted" style="margin: 0 0 8px; font-size: 13px;">
+              <strong>Best for:</strong> Regions outside US Developer Mode or zero external setup.<br/>
+              <strong>Walkthrough:</strong> Upload <code>web-skills/ecosystem-planner/SKILL.md</code>, create Google Drive folder <code>AGY-Handoff</code>, save approved draft Docs, and tell Antigravity <code>run handoff-sync</code>.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Use-Case Playbooks & Animated Motion Walkthroughs -->
+    <section id="playbooks" style="margin-bottom: 28px;">
+      <div style="margin-bottom: 14px;">
+        <h2 style="margin: 0 0 4px; font-size: 21px;">2. Daily Use-Case Playbooks</h2>
+        <p class="muted" style="margin: 0; font-size: 14px;">
+          Pick what you are doing right now. Every workflow starts with a plain-English <strong>Trust Summary</strong> and a <strong>1-Paste Prompt</strong>—no manual flag guessing required.
+        </p>
+      </div>
+
+      <!-- 5 Playbook Tabs -->
+      <div class="uc-tabs" role="tablist" aria-label="Lifecycle Use-Case Playbooks">
+        <button id="tab-uc-feature" class="uc-tab" type="button" role="tab" aria-selected="true" aria-controls="panel-uc-feature" data-uc="uc-feature">
+          <span>UC-1 · Feature Plan via @Hub</span>
+        </button>
+        <button id="tab-uc-detour" class="uc-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-uc-detour" data-uc="uc-detour">
+          <span>UC-2 · Mid-Build Research Detour</span>
+        </button>
+        <button id="tab-uc-post" class="uc-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-uc-post" data-uc="uc-post">
+          <span>UC-3 · Post-Build Snapshot &amp; Hygiene</span>
+        </button>
+        <button id="tab-uc-colab" class="uc-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-uc-colab" data-uc="uc-colab">
+          <span>UC-4 · Colab GPU Run Cards</span>
+        </button>
+        <button id="tab-uc-drive" class="uc-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-uc-drive" data-uc="uc-drive">
+          <span>UC-5 · $0 Global Drive Bridge (1B)</span>
+        </button>
+      </div>
+
+      <!-- UC-1: Feature Plan via @Hub -->
+      <div id="panel-uc-feature" class="uc-panel surface-card" role="tabpanel" aria-labelledby="tab-uc-feature">
+        <div class="flex-row" style="margin-bottom: 12px;">
+          <h3 style="margin: 0; font-size: 18px;">UC-1 · Feature Plan via <code>@GitHub</code>, <code>@Hugging Face</code>, or <code>@CloudRun</code></h3>
+          <span class="pill soft-teal">1. Paste in Gemini Web App → 2. Say <code>run handoff-sync</code> in Antigravity</span>
+        </div>
+
+        <div class="mini-trust">
+          <div class="trust-card">
+            <div class="trust-title"><span class="pill soft-teal">Does</span><span>Grounded web planning</span></div>
+            <ul class="trust-list">
+              <li>Reads <code>projects/INDEX.md</code> + <code>projects/&lt;slug&gt;/snapshot.md</code> &amp; <code>runs/</code> (or Cloud Run <code>read_project_context</code>).</li>
+              <li>Writes approved <code>-YYYYMMDD-HHMM.md</code> plans into <code>inbox/</code> so Antigravity auto-tags cleanly into <code>_Handoff/</code>.</li>
+            </ul>
+          </div>
+          <div class="trust-card trust-ask">
+            <div class="trust-title"><span class="pill soft-amber">Asks First</span><span>Draft before approval</span></div>
+            <ul class="trust-list">
+              <li>Always saves <code>status: draft</code> first and awaits your explicit confirmation before marking <code>status: approved</code>.</li>
+            </ul>
+          </div>
+          <div class="trust-card trust-never">
+            <div class="trust-title"><span class="pill soft-green">Never Touches</span><span>Clean boundaries</span></div>
+            <ul class="trust-list">
+              <li>Never touches your active code repos or Obsidian <code>Master</code> / <code>Diary</code> notes directly.</li>
+              <li>Never invents <code>&lt;TAG&gt;</code> prefixes remotely (<code>handoff-sync</code> resolves your local tag).</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="paste-hero-box">
+          <div class="flex-row">
+            <div style="flex: 1 1 360px;">
+              <div style="font-size: 15px; font-weight: 700; margin-bottom: 3px;">Step 1: Paste in Gemini Web App (with Notebook attached)</div>
+              <div class="muted" style="font-size: 13px;">
+                Type <code>@</code> to select <strong>GitHub MCP Server</strong>, <strong>Hugging Face</strong>, or Cloud Run Hub, replace bracketed names, then send. After approving, tell Antigravity: <code>run handoff-sync</code>.
+              </div>
+            </div>
+            <button class="btn-primary" type="button" data-copy-target="prompt-uc-feature" aria-label="Copy UC-1 Feature Plan prompt">
+              Copy Web Planner Prompt
+            </button>
+          </div>
+          <details class="inspect-box">
+            <summary>Inspect prompt text</summary>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy inspected UC-1 prompt">Copy</button>
+              <pre id="prompt-uc-feature">@&lt;GitHub MCP Server or Hugging Face&gt; read projects/INDEX.md and projects/&lt;project-slug&gt;/snapshot.md in &lt;you&gt;/agy-handoff-hub, draft "&lt;Plan Title&gt;" to projects/&lt;project-slug&gt;/inbox/&lt;title-slug&gt;-YYYYMMDD-HHMM.md as status="draft" first, and wait for my approval before marking status="approved".</pre>
+            </div>
+          </details>
+        </div>
+
+        <details class="advanced-cli">
+          <summary>Advanced: Manual pull command after web approval</summary>
+          <div class="code-wrap">
+            <button class="copy-btn" type="button" aria-label="Copy UC-1 pull CLI">Copy</button>
+            <pre>uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --python 3.12 handoff-sync pull \
+  --github-repo &lt;you&gt;/agy-handoff-hub \
+  --dest ~/Documents/"Obsidian Vault"/_Handoff \
+  --doc-check
+# Or use --hf-repo &lt;you&gt;/agy-handoff-hub | --bucket agy-handoff-&lt;gcp-project-id&gt; --include-inbox</pre>
+          </div>
+        </details>
+      </div>
+
+      <!-- UC-2: Mid-Build Research Detour -->
+      <div id="panel-uc-detour" class="uc-panel surface-card" role="tabpanel" aria-labelledby="tab-uc-detour" hidden>
+        <div class="flex-row" style="margin-bottom: 12px;">
+          <h3 style="margin: 0; font-size: 18px;">UC-2 · Mid-Build Research Detour</h3>
+          <span class="pill soft-terra">Paste in Antigravity IDE · Saves Builder Quota</span>
+        </div>
+
+        <div class="mini-trust">
+          <div class="trust-card">
+            <div class="trust-title"><span class="pill soft-teal">Does</span><span>Clean context handoff</span></div>
+            <ul class="trust-list">
+              <li>Checks <code>list_sources</code> first so your Notebook stays duplicate-free, then uploads a focused error/question source.</li>
+              <li>Pushes a fresh <code>&lt;= 16 KiB</code> Snapshot via <code>handoff-sync push-snapshot</code> and pauses cleanly.</li>
+            </ul>
+          </div>
+          <div class="trust-card trust-ask">
+            <div class="trust-title"><span class="pill soft-amber">Asks First</span><span>Reviews what leaves your desk</span></div>
+            <ul class="trust-list">
+              <li>Shows the short error summary and Snapshot text before uploading to your Notebook or GCS <code>_Snapshots/</code>.</li>
+            </ul>
+          </div>
+          <div class="trust-card trust-never">
+            <div class="trust-title"><span class="pill soft-green">Never Touches</span><span>Zero token burn or leaks</span></div>
+            <ul class="trust-list">
+              <li>Stops speculative retry loops so coding tokens stay at <code>0</code> while you research in Web App / Notebook.</li>
+              <li>Never sends raw <code>.env</code> secrets, tokens, or banned AI model words into Notebook sources or Snapshots.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="paste-hero-box">
+          <div class="flex-row">
+            <div style="flex: 1 1 360px;">
+              <div style="font-size: 15px; font-weight: 700; margin-bottom: 3px;">Pause Building &amp; Hand Off Context to Notebook</div>
+              <div class="muted" style="font-size: 13px;">
+                Paste into Antigravity IDE when hitting an unfamiliar API, driver quirk, or architecture fork.
+              </div>
+            </div>
+            <button class="btn-primary" type="button" data-copy-target="prompt-uc-detour" aria-label="Copy UC-2 Mid-Build Detour prompt">
+              Copy Research Detour Prompt
+            </button>
+          </div>
+          <details class="inspect-box">
+            <summary>Inspect prompt text</summary>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy inspected UC-2 prompt">Copy</button>
+              <pre id="prompt-uc-detour">/ecosystem-loop
+Pause coding and run a mid-build research detour for this repo:
+1. Read the canonical entry (without alias_of) in ~/.config/google-ecosystem/projects.json to get project, tag, and notebook_id.
+2. Prepare a focused troubleshooting Markdown note (symptoms, exact error/file paths, open questions; zero secrets and zero banned model words) and check `list_sources` first so we do not duplicate existing sources before adding it to `notebooks/&lt;notebook_id&gt;`.
+3. Show me a 1-page Snapshot (&lt;= 16 KiB) for approval, then publish via `handoff-sync push-snapshot`.
+4. Stop cleanly here so I can research in Gemini Notebook / Web App without burning builder quota.</pre>
+            </div>
+          </details>
+        </div>
+
+        <details class="advanced-cli">
+          <summary>Advanced: Manual Snapshot upload command</summary>
+          <div class="code-wrap">
+            <button class="copy-btn" type="button" aria-label="Copy UC-2 snapshot CLI">Copy</button>
+            <pre>uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --python 3.12 handoff-sync push-snapshot \
+  --github-repo &lt;you&gt;/agy-handoff-hub \
+  --project "&lt;Project Name&gt;" \
+  --tag &lt;TAG&gt; \
+  --file /tmp/snapshot.md \
+  --git-sha "$(git rev-parse --short HEAD 2&gt;/dev/null || echo non-git)"</pre>
+          </div>
+        </details>
+      </div>
+
+      <!-- UC-3: Post-Build Snapshot & Weekly Hygiene -->
+      <div id="panel-uc-post" class="uc-panel surface-card" role="tabpanel" aria-labelledby="tab-uc-post" hidden>
+        <div class="flex-row" style="margin-bottom: 12px;">
+          <h3 style="margin: 0; font-size: 18px;">UC-3 · Post-Build Snapshot &amp; Weekly Hygiene</h3>
+          <span class="pill soft-green">Paste in Antigravity IDE · Zero-Delete Archiving</span>
+        </div>
+
+        <div class="mini-trust">
+          <div class="trust-card">
+            <div class="trust-title"><span class="pill soft-teal">Does</span><span>Keeps future chats honest</span></div>
+            <ul class="trust-list">
+              <li>Publishes an updated post-milestone Snapshot so tomorrow's web chat sees shipped state, not stale guesses.</li>
+              <li>Moves <code>status: implemented</code> notes older than 14 days into <code>_Handoff/old/</code> and runs <code>ecosystem-check</code>.</li>
+            </ul>
+          </div>
+          <div class="trust-card trust-ask">
+            <div class="trust-title"><span class="pill soft-amber">Asks First</span><span>Preview before moving files</span></div>
+            <ul class="trust-list">
+              <li>Runs <code>ecosystem-hygiene --dry-run</code> first so you see which implemented handoff notes qualify before archiving.</li>
+            </ul>
+          </div>
+          <div class="trust-card trust-never">
+            <div class="trust-title"><span class="pill soft-green">Never Touches</span><span>Zero deletes guarantee</span></div>
+            <ul class="trust-list">
+              <li>Never deletes any Obsidian file anywhere (uses timestamp-safe moves into <code>old/</code> only).</li>
+              <li>Never archives active <code>draft</code> or <code>approved</code> plans that have not been marked <code>implemented</code>.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="paste-hero-box">
+          <div class="flex-row">
+            <div style="flex: 1 1 360px;">
+              <div style="font-size: 15px; font-weight: 700; margin-bottom: 3px;">Seal Your Milestone &amp; Tidy Old Handoffs</div>
+              <div class="muted" style="font-size: 13px;">
+                Run after finishing a build sprint or weekly via <code>/schedule</code>. Keeps both Cloud Hub and local Vault in sync.
+              </div>
+            </div>
+            <button class="btn-primary" type="button" data-copy-target="prompt-uc-post" aria-label="Copy UC-3 Post-Build and Hygiene prompt">
+              Copy Post-Build &amp; Hygiene Prompt
+            </button>
+          </div>
+          <details class="inspect-box">
+            <summary>Inspect prompt text</summary>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy inspected UC-3 prompt">Copy</button>
+              <pre id="prompt-uc-post">/ecosystem-loop
+Run post-build closeout for this project:
+1. Draft an updated 1-page Snapshot (&lt;= 16 KiB, zero secrets, zero banned model words) reflecting verified tests, commits, and next gates, show it to me for approval, then publish via `handoff-sync push-snapshot`.
+2. Also preview `/handoff-hygiene` (`ecosystem-hygiene --max-age-days 14 --dry-run`) on `_Handoff/` and archive approved `implemented` notes older than 14 days into `_Handoff/old/` (never delete).
+3. Run `ecosystem-check` on my vault folder and report `OK`.</pre>
+            </div>
+          </details>
+        </div>
+
+        <details class="advanced-cli">
+          <summary>Advanced: Manual hygiene preview &amp; vault check commands</summary>
+          <div class="code-wrap">
+            <button class="copy-btn" type="button" aria-label="Copy UC-3 hygiene CLI">Copy</button>
+            <pre>uv --directory ~/tools/google-ecosystem/ecosystem-init run --python 3.12 ecosystem-hygiene \
+  --handoff-dir ~/Documents/"Obsidian Vault"/_Handoff \
+  --vault ~/Documents/"Obsidian Vault" \
+  --project-folder ~/Documents/"Obsidian Vault"/"&lt;Project Vault Folder&gt;" \
+  --max-age-days 14 --dry-run
+
+uv --directory ~/tools/google-ecosystem/ecosystem-init run --python 3.12 ecosystem-check \
+  --vault ~/Documents/"Obsidian Vault" \
+  --folder ~/Documents/"Obsidian Vault"/"&lt;Project Vault Folder&gt;"</pre>
+          </div>
+        </details>
+      </div>
+
+      <!-- UC-4: Colab GPU Run Cards -->
+      <div id="panel-uc-colab" class="uc-panel surface-card" role="tabpanel" aria-labelledby="tab-uc-colab" hidden>
+        <div class="flex-row" style="margin-bottom: 12px;">
+          <h3 style="margin: 0; font-size: 18px;">UC-4 · Colab GPU Run Cards</h3>
+          <span class="pill soft-teal">Drop Into Google Colab Cell · Feeds Next Web Chat</span>
+        </div>
+
+        <div class="mini-trust">
+          <div class="trust-card">
+            <div class="trust-title"><span class="pill soft-teal">Does</span><span>Structured run telemetry</span></div>
+            <ul class="trust-list">
+              <li>Calls <code>log_run()</code> from <code>colab-helper/log_run.py</code> to validate finite numbers and write a JSON scorecard to GCS <code>_Runs/</code> (and/or Drive <code>ML-Hub</code>).</li>
+              <li>Makes latest GPU eval metrics visible automatically in <code>read_project_context</code>.</li>
+            </ul>
+          </div>
+          <div class="trust-card trust-ask">
+            <div class="trust-title"><span class="pill soft-amber">Asks First</span><span>Standard Google Colab sign-in</span></div>
+            <ul class="trust-list">
+              <li>Uses Colab's built-in <code>google.colab.auth.authenticate_user()</code> prompt once per runtime session.</li>
+            </ul>
+          </div>
+          <div class="trust-card trust-never">
+            <div class="trust-title"><span class="pill soft-green">Never Touches</span><span>Size, weight &amp; secret guardrails</span></div>
+            <ul class="trust-list">
+              <li>Rejects payloads over <code>16 KiB</code>, non-finite numbers, secret tokens, or banned model names before upload.</li>
+              <li>Never stores model weights inside GCS <code>_Runs/</code>—store heavy checkpoints in Drive <code>ML-Hub/</code> and pass <code>drive_url</code>.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="paste-hero-box">
+          <div class="flex-row">
+            <div style="flex: 1 1 360px;">
+              <div style="font-size: 15px; font-weight: 700; margin-bottom: 3px;">Paste After Colab Evaluation Completes</div>
+              <div class="muted" style="font-size: 13px;">
+                Logs compact JSON metrics to <code>_Runs/&lt;project-slug&gt;/</code> so your next planning session plans from measured benchmarks.
+              </div>
+            </div>
+            <button class="btn-primary" type="button" data-copy-target="prompt-uc-colab" aria-label="Copy UC-4 Colab log_run snippet">
+              Copy Colab Cell Snippet
+            </button>
+          </div>
+          <details class="inspect-box">
+            <summary>Inspect Python cell before copying</summary>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy inspected UC-4 snippet">Copy</button>
+              <pre id="prompt-uc-colab"># Point Python to colab-helper/log_run.py in your Drive or cloned repo:
+from log_run import log_run
+
+result = log_run(
+    project="Example App",
+    run_id="eval-01",
+    metrics={"eval_loss": 0.412, "accuracy": 0.918, "tokens_per_sec": 142.5},
+    github_repo="&lt;you&gt;/agy-handoff-hub",  # or hf_repo= / bucket=
+    drive_dir="/content/drive/MyDrive/ML-Hub/colab-runs",
+    drive_url="https://drive.google.com/drive/folders/&lt;OPTIONAL_RUN_FOLDER_ID&gt;",
+    notes="Baseline checkpoint verified with zero NaNs",
+)
+print("Logged:", result["github_url"] or result["hf_url"] or result["gcs_uri"], result["drive_path"])</pre>
+            </div>
+          </details>
+        </div>
+
+        <details class="advanced-cli">
+          <summary>Advanced: Upload a local JSON scorecard from workstation CLI</summary>
+          <div class="code-wrap">
+            <button class="copy-btn" type="button" aria-label="Copy UC-4 CLI command">Copy</button>
+            <pre>uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --python 3.12 handoff-sync log-run \
+  --github-repo &lt;you&gt;/agy-handoff-hub \
+  --file /tmp/run_card.json</pre>
+          </div>
+        </details>
+      </div>
+
+      <!-- UC-5: $0 Global Drive Bridge (1B) -->
+      <div id="panel-uc-drive" class="uc-panel surface-card" role="tabpanel" aria-labelledby="tab-uc-drive" hidden>
+        <div class="flex-row" style="margin-bottom: 12px;">
+          <h3 style="margin: 0; font-size: 18px;">UC-5 · $0 Global Drive Bridge (Path 1B)</h3>
+          <span class="pill soft-green">Works Worldwide · Zero GCP or Developer Mode Needed</span>
+        </div>
+
+        <div class="mini-trust">
+          <div class="trust-card">
+            <div class="trust-title"><span class="pill soft-teal">Does</span><span>Google Drive as inbox</span></div>
+            <ul class="trust-list">
+              <li>Gemini Web App creates a Google Doc inside your <code>AGY-Handoff</code> Drive folder with zero Cloud Run connectors.</li>
+              <li>Antigravity pulls the Google Doc via <code>gdrive</code> / <code>gdocs</code>, lints it, auto-tags <code>&lt;TAG&gt;</code>, and lands it in <code>_Handoff/</code>.</li>
+            </ul>
+          </div>
+          <div class="trust-card trust-ask">
+            <div class="trust-title"><span class="pill soft-amber">Asks First</span><span>Draft Doc → approve → pull</span></div>
+            <ul class="trust-list">
+              <li>Saves the plan with <code>status: draft</code> in the Google Doc summary and waits for your approval before Antigravity pulls.</li>
+            </ul>
+          </div>
+          <div class="trust-card trust-never">
+            <div class="trust-title"><span class="pill soft-green">Never Touches</span><span>Zero region lock or billing</span></div>
+            <ul class="trust-list">
+              <li>Requires <strong>$0</strong> GCP billing, <strong>0</strong> open workstation ports, and works in every region outside the US rollout.</li>
+              <li>Never writes raw secrets or banned model words into Google Docs destined for Obsidian <code>_Handoff/</code>.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="paste-hero-box">
+          <div class="flex-row">
+            <div style="flex: 1 1 360px;">
+              <div style="font-size: 15px; font-weight: 700; margin-bottom: 3px;">Plan Without Any Cloud Connector (Works Everywhere)</div>
+              <div class="muted" style="font-size: 13px;">
+                With <code>web-skills/ecosystem-planner/SKILL.md</code> enabled, paste below (no <code>@Connector</code> needed), then tell Antigravity: <code>run handoff-sync (Drive mode)</code>.
+              </div>
+            </div>
+            <button class="btn-primary" type="button" data-copy-target="prompt-uc-drive" aria-label="Copy UC-5 Global Drive Bridge prompt">
+              Copy Drive Planner Prompt
+            </button>
+          </div>
+          <details class="inspect-box">
+            <summary>Inspect prompt text</summary>
+            <div class="code-wrap">
+              <button class="copy-btn" type="button" aria-label="Copy inspected UC-5 prompt">Copy</button>
+              <pre id="prompt-uc-drive">Using the ecosystem-planner skill (Drive AGY-Handoff mode), draft a plan for "&lt;Project Name&gt;" titled "&lt;Plan Title&gt;" as a Google Doc in my `AGY-Handoff` folder.
+Include Goal, Constraints / Risks, Ordered Steps, and Verification Gate, keep `status: draft` until I approve, do NOT invent a `&lt;TAG&gt;` prefix in the title, and include zero secrets or AI vendor/model names in prose.</pre>
+            </div>
+          </details>
+        </div>
+
+        <details class="advanced-cli">
+          <summary>Advanced: Configure a repo for Drive Bridge (Path 1B)</summary>
+          <div class="code-wrap">
+            <button class="copy-btn" type="button" aria-label="Copy UC-5 init CLI">Copy</button>
+            <pre>uv --directory ~/tools/google-ecosystem/ecosystem-init run --python 3.12 ecosystem-init \
+  --repo ~/projects/example-app \
+  --project "Example App" \
+  --tag EX \
+  --vault ~/Documents/"Obsidian Vault" \
+  --handoff-mode 1B \
+  --drive-folder AGY-Handoff</pre>
+          </div>
+        </details>
+      </div>
+
+      <!-- Section 2B: Enter-Anywhere Progressive Closed-Loop Player -->
+      <div id="motion-walkthroughs" style="margin-top: 26px;">
+        <article id="player-closed-loop" class="player-shell" aria-label="Enter-Anywhere Progressive Closed-Loop Walkthrough">
+          <div class="flex-row">
+            <div>
+              <span class="pill soft-teal">Visual Walkthrough</span>
+              <h3 style="margin: 6px 0 4px; font-size: 19px;">Watch the Closed Loop in Action — Enter Anywhere</h3>
+              <p class="muted" style="margin: 0; font-size: 13px;">
+                Pick where your work starts today. Read what happens step by step above, and watch the live closed loop connect below.
+              </p>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <span id="reduced-motion-badge" class="pill soft-amber" hidden>Reduced motion · manual stepping</span>
+              <span id="loop-step-counter" class="pill soft-amber">Step 1 of 6</span>
+            </div>
+          </div>
+
+          <!-- 4 Enter-Anywhere Entry Tabs -->
+          <div class="mode-tabs" role="tablist" aria-label="Choose Starting Tool">
+            <button id="loop-tab-web" class="mode-tab" type="button" role="tab" aria-selected="true" data-loop-mode="web">
+              Start in Web App (New Feature · 6 Steps)
+            </button>
+            <button id="loop-tab-antigravity" class="mode-tab" type="button" role="tab" aria-selected="false" data-loop-mode="antigravity">
+              Start in Antigravity (Live Repo / Detour · 5 Steps)
+            </button>
+            <button id="loop-tab-colab" class="mode-tab" type="button" role="tab" aria-selected="false" data-loop-mode="colab">
+              Start in Colab (GPU Run First · 5 Steps)
+            </button>
+            <button id="loop-tab-notebook" class="mode-tab" type="button" role="tab" aria-selected="false" data-loop-mode="notebook">
+              Start in Notebook (Research First · 7 Steps)
+            </button>
+          </div>
+
+          <!-- Video Controls -->
+          <div class="player-controls">
+            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+              <button id="loop-btn-play" class="btn-player" type="button" data-player-action="play" aria-pressed="false" aria-label="Play Closed Loop walkthrough">Play</button>
+              <button id="loop-btn-pause" class="btn-player" type="button" data-player-action="pause" aria-pressed="true" aria-label="Pause Closed Loop walkthrough">Pause</button>
+              <button id="loop-btn-prev" class="btn-player" type="button" data-player-action="prev" aria-label="Previous step in Closed Loop walkthrough">Prev</button>
+              <button id="loop-btn-next" class="btn-player" type="button" data-player-action="next" aria-label="Next step in Closed Loop walkthrough">Next</button>
+              <button id="loop-btn-replay" class="btn-player" type="button" data-player-action="replay" aria-label="Replay Closed Loop walkthrough">Replay</button>
+            </div>
+            <div id="loop-dots" class="step-dots"></div>
+          </div>
+
+          <!-- Walkthrough Story & Live Action Card (ABOVE the SVG motion animation) -->
+          <div class="action-strip" aria-live="polite">
+            <div id="loop-narration" style="font-size: 14px;"></div>
+            <div class="typing-row">
+              <span id="loop-actor" class="pill soft-teal">Step 1</span>
+              <span>&gt;</span>
+              <span id="loop-typed"></span><span id="loop-caret" class="caret"></span>
+            </div>
+            <div id="loop-badges" class="badge-row"></div>
+            <div class="timeline-track" aria-hidden="true">
+              <div id="loop-progress" class="timeline-fill"></div>
+            </div>
+          </div>
+
+          <!-- Progressive Closed-Loop SVG Canvas (BELOW the Walkthrough Story Card) -->
+          <div class="stage-box">
+            <svg viewBox="0 0 940 430" class="loop-svg" role="img" aria-label="Progressive Closed-Loop Architecture Diagram">
+              <defs>
+                <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--primary)" />
+                </marker>
+                <marker id="arrow-terra" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--chart-2)" />
+                </marker>
+                <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="var(--success)" />
+                </marker>
+              </defs>
+
+              <!-- LOOP EDGES -->
+              <path id="edge-nb-web" class="svg-edge" d="M 290 114 L 290 179" fill="none" stroke="var(--chart-2)" stroke-width="2.5" marker-end="url(#arrow-terra)" />
+              <path id="edge-web-hub" class="svg-edge" d="M 409 218 L 541 218" fill="none" stroke="var(--primary)" stroke-width="2.5" marker-start="url(#arrow-teal)" marker-end="url(#arrow-teal)" />
+              <path id="edge-hub-agy" class="svg-edge" d="M 615 262 L 615 319" fill="none" stroke="var(--primary)" stroke-width="2.5" marker-start="url(#arrow-teal)" marker-end="url(#arrow-teal)" />
+              <path id="edge-agy-nb" class="svg-edge" d="M 290 363 L 64 363 L 64 78 L 171 78" fill="none" stroke="var(--chart-2)" stroke-width="2.5" marker-end="url(#arrow-terra)" />
+              <path id="edge-agy-colab" class="svg-edge" d="M 650 363 L 876 363 L 876 78 L 779 78" fill="none" stroke="var(--success)" stroke-width="2.5" stroke-dasharray="6 4" marker-end="url(#arrow-green)" />
+              <path id="edge-colab-hub" class="svg-edge" d="M 660 114 L 660 179" fill="none" stroke="var(--chart-2)" stroke-width="2.5" marker-end="url(#arrow-terra)" />
+
+              <!-- EDGE LABELS (>= 12px) -->
+              <text id="lbl-nb-web" class="svg-lbl" x="302" y="150" font-size="12" font-weight="600" fill="var(--chart-2)">Attach in chat</text>
+              <text id="lbl-web-hub-1" class="svg-lbl" x="475" y="204" font-size="12" font-weight="600" text-anchor="middle" fill="var(--primary)">INDEX.md &amp; plans</text>
+              <text id="lbl-web-hub-2" class="svg-lbl" x="475" y="238" font-size="12" fill="var(--muted-foreground)" text-anchor="middle">-YYYYMMDD-HHMM</text>
+              <text id="lbl-hub-agy" class="svg-lbl" x="628" y="295" font-size="12" font-weight="600" fill="var(--primary)">Syncs both ways</text>
+              <text id="lbl-agy-nb" class="svg-lbl" x="76" y="385" font-size="12" font-weight="600" fill="var(--chart-2)">Push finished docs &amp; error notes</text>
+              <text id="lbl-agy-colab" class="svg-lbl" x="864" y="385" font-size="12" font-weight="600" text-anchor="end" fill="var(--success)">Update training scripts &amp; datasets</text>
+              <text id="lbl-colab-hub" class="svg-lbl" x="672" y="150" font-size="12" font-weight="600" fill="var(--chart-2)">Posts Run Card</text>
+
+              <!-- TOP LEFT: Gemini Notebook -->
+              <g id="node-notebook" class="svg-node">
+                <rect class="node-halo" x="169" y="36" width="242" height="84" rx="15" fill="none" stroke="var(--chart-2)" stroke-width="5" />
+                <rect x="175" y="42" width="230" height="72" rx="12" fill="var(--card)" stroke="var(--chart-2)" stroke-width="2.25" />
+                <text x="193" y="66" font-size="13" font-weight="700" fill="var(--foreground)">Gemini Notebook</text>
+                <text x="193" y="84" font-size="12" fill="var(--chart-2)">Research &amp; Study Library</text>
+                <text x="193" y="100" font-size="12" fill="var(--muted-foreground)">Grounded Q&amp;A · Audio Overviews</text>
+              </g>
+
+              <!-- TOP RIGHT: Google Colab + Drive -->
+              <g id="node-colab" class="svg-node">
+                <rect class="node-halo" x="539" y="36" width="242" height="84" rx="15" fill="none" stroke="var(--chart-2)" stroke-width="5" />
+                <rect x="545" y="42" width="230" height="72" rx="12" fill="var(--card)" stroke="var(--chart-2)" stroke-width="2.25" />
+                <text x="563" y="66" font-size="13" font-weight="700" fill="var(--foreground)">Google Colab + Drive</text>
+                <text x="563" y="84" font-size="12" fill="var(--chart-2)">Cloud GPUs · ML-Hub Warehouse</text>
+                <text x="563" y="100" font-size="12" fill="var(--muted-foreground)">Heavy weights stay in Drive</text>
+              </g>
+
+              <!-- MIDDLE LEFT: Gemini Web App -->
+              <g id="node-web" class="svg-node">
+                <rect class="node-halo" x="169" y="176" width="242" height="84" rx="15" fill="none" stroke="var(--primary)" stroke-width="5" />
+                <rect x="175" y="182" width="230" height="72" rx="12" fill="var(--card)" stroke="var(--primary)" stroke-width="2.25" />
+                <text x="193" y="206" font-size="13" font-weight="700" fill="var(--foreground)">Gemini Web App</text>
+                <text x="193" y="224" font-size="12" fill="var(--primary)">Plan &amp; Decide Anywhere</text>
+                <text x="193" y="240" font-size="12" fill="var(--muted-foreground)">Reads snapshots before planning</text>
+              </g>
+
+              <!-- MIDDLE RIGHT: Handoff Hub (GitHub · HF · Cloud Run · Drive) -->
+              <g id="node-hub" class="svg-node">
+                <rect class="node-halo" x="539" y="176" width="242" height="90" rx="15" fill="none" stroke="var(--success)" stroke-width="5" />
+                <rect x="545" y="182" width="230" height="78" rx="12" fill="var(--card)" stroke="var(--success)" stroke-width="2.5" />
+                <text x="563" y="205" font-size="13" font-weight="700" fill="var(--foreground)">Handoff Hub (GitHub · HF)</text>
+                <text x="563" y="223" font-size="12" fill="var(--success)">projects/&lt;slug&gt;/ + INDEX.md ($0)</text>
+                <text x="563" y="239" font-size="12" fill="var(--muted-foreground)">Or Cloud Run / $0 Drive Starter</text>
+              </g>
+
+              <!-- BOTTOM CENTER: Antigravity (Local Workshop) -->
+              <g id="node-antigravity" class="svg-node">
+                <rect class="node-halo" x="284" y="316" width="372" height="94" rx="15" fill="none" stroke="var(--primary)" stroke-width="5" />
+                <rect x="290" y="322" width="360" height="82" rx="12" fill="var(--card)" stroke="var(--primary)" stroke-width="2.5" />
+                <text x="470" y="347" font-size="13" font-weight="700" text-anchor="middle" fill="var(--foreground)">Antigravity (Local Workshop)</text>
+                <text x="470" y="366" font-size="12" text-anchor="middle" fill="var(--primary)">Obsidian / Antigravity IDE · GitHub · Sheets / Docs / Slides</text>
+                <text x="470" y="384" font-size="12" text-anchor="middle" fill="var(--muted-foreground)">Auto-tags plans · ships code · archives old/ weekly</text>
+              </g>
+
+              <!-- 3 Independent Traveling Packet Markers -->
+              <g id="packet-0" opacity="0">
+                <circle cx="0" cy="0" r="10.5" fill="var(--chart-2)" opacity="0.28" />
+                <circle cx="0" cy="0" r="5.5" fill="var(--chart-2)" stroke="var(--card)" stroke-width="1.5" />
+              </g>
+              <g id="packet-1" opacity="0">
+                <circle cx="0" cy="0" r="10.5" fill="var(--primary)" opacity="0.28" />
+                <circle cx="0" cy="0" r="5.5" fill="var(--primary)" stroke="var(--card)" stroke-width="1.5" />
+              </g>
+              <g id="packet-2" opacity="0">
+                <circle cx="0" cy="0" r="10.5" fill="var(--success)" opacity="0.28" />
+                <circle cx="0" cy="0" r="5.5" fill="var(--success)" stroke="var(--card)" stroke-width="1.5" />
+              </g>
+            </svg>
+
+            <!-- Built-In Safety Checks Strip -->
+            <div class="brakes-bar" aria-label="Built-in safety checks">
+              <strong style="color: var(--foreground);">Built-In Safety Checks:</strong>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <span class="pill brake-pill" data-brake="secrets">0 secrets / model words ✓</span>
+                <span class="pill brake-pill" data-brake="zerotouch">Zero-touch Master 🔒</span>
+                <span class="pill brake-pill" data-brake="cap">&lt;= 16 KiB Snapshot/Run cap ✓</span>
+                <span class="pill brake-pill" data-brake="old">_Handoff/old/ · 0 deletes ✓</span>
+              </div>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Section 3: Searchable Troubleshooting FAQ -->
+    <section id="faq" class="surface-card">
+      <div style="margin-bottom: 14px;">
+        <h2 style="margin: 0 0 4px; font-size: 21px;">3. Troubleshooting &amp; FAQ</h2>
+        <p class="muted" style="margin: 0; font-size: 14px;">
+          Real fixes from live testing. Type any symptom or filter by area—clicking a direct <code>#faq-...</code> link opens that answer automatically.
+        </p>
+      </div>
+
+      <div class="faq-toolbar">
+        <div class="faq-search-row">
+          <input
+            id="faq-search"
+            class="faq-search"
+            type="search"
+            placeholder="Search issues (e.g., reconnect, @, linter, port, cost, rollback)..."
+            aria-label="Search troubleshooting FAQ"
+          />
+          <span id="faq-count" class="pill soft-teal" aria-live="polite">Showing 11 of 11 answers</span>
+        </div>
+
+        <div class="faq-cats" role="group" aria-label="FAQ Categories">
+          <button class="faq-cat-btn" type="button" data-faq-cat="all" aria-pressed="true">All (11)</button>
+          <button class="faq-cat-btn" type="button" data-faq-cat="web" aria-pressed="false">Web App &amp; Hub</button>
+          <button class="faq-cat-btn" type="button" data-faq-cat="sync" aria-pressed="false">Sync &amp; Vault</button>
+          <button class="faq-cat-btn" type="button" data-faq-cat="security" aria-pressed="false">Safety &amp; Linter</button>
+          <button class="faq-cat-btn" type="button" data-faq-cat="ops" aria-pressed="false">Cost, Ports &amp; Ops</button>
+        </div>
+      </div>
+
+      <div class="faq-list">
+        <details id="faq-at-connector" class="faq-item" data-category="web" data-keywords="@ connector hub mention mcp turn bind drive fallback">
+          <summary>
+            <div class="faq-q-wrap">
+              <span class="pill soft-teal">Web App</span>
+              <span>Why didn&rsquo;t Gemini Web App use my Unified Hub connector?</span>
+            </div>
+          </summary>
+          <div class="faq-body">
+            <p>Custom MCP connectors only attach to turns where you explicitly bind them with <code>@</code>. Simply adding a connector in Settings does not inject it into every chat automatically.</p>
+            <p><strong>Fix:</strong> Start your message by typing <code>@</code>, pick your Hub connector chip from the dropdown, and send. If you leave it unbound (or outside US Developer Mode), <code>ecosystem-planner</code> cleanly falls back to saving drafts in your Google Drive <code>AGY-Handoff</code> folder.</p>
+          </div>
+        </details>
+
+        <details id="faq-reconnect-v1" class="faq-item" data-category="web" data-keywords="reconnect oauth 401 invalid_grant v1 connector auth callback">
+          <summary>
+            <div class="faq-q-wrap">
+              <span class="pill soft-teal">Web App</span>
+              <span>Clicking &ldquo;Reconnect&rdquo; on an old connector stalls or fails — how do I fix it?</span>
+            </div>
+          </summary>
+          <div class="faq-body">
+            <p>When a connector upgrades or its refresh token rotates, Gemini&rsquo;s <strong>Reconnect</strong> button can stall after <code>/auth/callback</code> while reusing an old revoked OAuth client (<code>401 invalid_grant</code>).</p>
+            <p><strong>Fix:</strong> Open <code>gemini.google.com/customize/connectors</code>, <strong>delete</strong> the old connector entry, and <strong>add it fresh</strong> with your Hub URL. Dynamic Client Registration creates clean state persisted in GCS <code>_oauth/</code>.</p>
+          </div>
+        </details>
+
+        <details id="faq-drive-fallback" class="faq-item" data-category="web" data-keywords="region us developer mode connector non-us drive agy-handoff 1b free">
+          <summary>
+            <div class="faq-q-wrap">
+              <span class="pill soft-teal">Web App</span>
+              <span>I don&rsquo;t see Developer Mode connectors in my region — can I still use this?</span>
+            </div>
+          </summary>
+          <div class="faq-body">
+            <p>Yes. Custom remote MCP connectors are rolling out US-first, but the <strong>Google Drive bridge (<code>--handoff-mode 1B</code>)</strong> works worldwide at <strong>$0</strong> with zero GCP project or Cloud Run setup.</p>
+            <p><strong>Fix:</strong> Upload <code>web-skills/ecosystem-planner/SKILL.md</code> under <code>Customize → Skills</code>, create a Google Drive folder named <code>AGY-Handoff</code>, and tell Antigravity <code>run handoff-sync</code> to pull plans via Workspace tools.</p>
+          </div>
+        </details>
+
+        <details id="faq-zero-touch" class="faq-item" data-category="sync" data-keywords="register-only zero touch live existing mid-build master diary untouched">
+          <summary>
+            <div class="faq-q-wrap">
+              <span class="pill soft-terra">Sync &amp; Vault</span>
+              <span>Will connecting a live or mid-build project modify my codebase or Obsidian Master notes?</span>
+            </div>
+          </summary>
+          <div class="faq-body">
+            <p>No—as long as you use <strong>Category B (<code>--register-only</code>)</strong>. It writes only to your workstation registry at <code>~/.config/google-ecosystem/projects.json</code>.</p>
+            <p><strong>Safety guarantee:</strong> <code>0</code> <code>.ecosystem.json</code> or config files are added to your live repository, <code>0</code> existing <code>Master</code>, <code>Start here</code>, or <code>Diary</code> notes are edited, and pulled web plans land strictly inside <code>_Handoff/</code>.</p>
+          </div>
+        </details>
+
+        <details id="faq-linter-rules" class="faq-item" data-category="security" data-keywords="linter rejected secret model word size 204800 16384 snapshot filename">
+          <summary>
+            <div class="faq-q-wrap">
+              <span class="pill soft-amber">Safety &amp; Linter</span>
+              <span>Why was my plan or Snapshot rejected by the write-time linter?</span>
+            </div>
+          </summary>
+          <div class="faq-body">
+            <p>The server linter rejects writes that violate any of four safety rules before touching storage:</p>
+            <p>1) <strong>Secrets:</strong> Token patterns like <code>sk-...</code>, <code>AIza...</code>, <code>ghp_...</code>, <code>AKIA...</code>, or <code>hf_...</code> are blocked.<br/>
+               2) <strong>Size limits:</strong> Handoff plans cap at <code>204,800</code> bytes; Snapshots and Colab Run Cards cap at <code>16,384</code> bytes.<br/>
+               3) <strong>Banned vendor/model words in prose:</strong> AI model/vendor names are blocked outside <code>https://</code> or <code>file://</code> links (write &ldquo;web planner&rdquo; or &ldquo;research notebook&rdquo; instead).<br/>
+               4) <strong>Filenames &amp; path traversal:</strong> Missing/invalid <code>&lt;TAG&gt;</code> format or <code>..</code> path segments are rejected.</p>
+          </div>
+        </details>
+
+        <details id="faq-oauth-ports" class="faq-item" data-category="ops" data-keywords="missing_code port 8085 8184 adc login notebook_mcp_endpoint localhost">
+          <summary>
+            <div class="faq-q-wrap">
+              <span class="pill">Cost, Ports &amp; Ops</span>
+              <span>Why does local Google ADC login fail with <code>missing_code</code> on localhost?</span>
+            </div>
+          </summary>
+          <div class="faq-body">
+            <p>Local port-monitoring daemons (sweeping localhost ports such as <code>8085–8184</code>) can hit the ephemeral OAuth callback socket before Google completes the browser redirect, causing <code>missing_code</code>.</p>
+            <p><strong>Fix:</strong> Exempt <code>gcloud</code> OAuth callback listeners via process inspection or run ADC login with <code>--no-launch-browser</code>. Also verify <code>NOTEBOOK_MCP_ENDPOINT</code> and <code>NOTEBOOK_GCP_PROJECT</code> are exported cleanly in your Notebook MCP config.</p>
+          </div>
+        </details>
+
+        <details id="faq-cost-limits" class="faq-item" data-category="ops" data-keywords="cost pricing free tier cloud run gcs secret manager 0.12 always-free">
+          <summary>
+            <div class="faq-q-wrap">
+              <span class="pill">Cost, Ports &amp; Ops</span>
+              <span>What does this actually cost per month on Google Cloud?</span>
+            </div>
+          </summary>
+          <div class="faq-body">
+            <p><strong>Path 1B (Google Drive): $0/mo always.</strong></p>
+            <p><strong>Path 1A (Cloud Run Hub):</strong> Cloud Run in <code>us-central1</code> with <code>min-instances=0</code> and standard GCS storage sit inside Google Cloud&rsquo;s Always-Free tier (<code>$0</code> at personal solo traffic). Only Secret Manager versions (<code>oauth-client-secret</code> for <code>OAUTH_CLIENT_SECRET</code> + <code>jwt-signing-key</code> for <code>JWT_SIGNING_KEY</code>) cost <code>~$0.12/mo</code> if your account&rsquo;s 6 free secret versions are already used—covered by Developer Program credits.</p>
+          </div>
+        </details>
+
+        <details id="faq-old-archive" class="faq-item" data-category="security" data-keywords="delete archive old implemented hygiene 14 days 9 tools">
+          <summary>
+            <div class="faq-q-wrap">
+              <span class="pill soft-green">Safety &amp; Linter</span>
+              <span>Can an AI agent or cleanup job accidentally delete my Obsidian notes?</span>
+            </div>
+          </summary>
+          <div class="faq-body">
+            <p>No. The Unified Hub exposes strictly 9 scoped tools—<code>archive_handoff_note</code> and <code>archive_project_plan</code> <strong>move</strong> files into <code>old/</code> with collision-safe timestamps rather than deleting.</p>
+            <p>Likewise, weekly <code>ecosystem-hygiene</code> only archives notes whose frontmatter is explicitly <code>status: implemented</code> and older than <code>--max-age-days 14</code> into <code>_Handoff/old/</code>—never active <code>draft</code> or <code>approved</code> plans.</p>
+          </div>
+        </details>
+
+        <details id="faq-multi-vault" class="faq-item" data-category="sync" data-keywords="multi vault alias_of canonical projects.json include-inbox multiple projects">
+          <summary>
+            <div class="faq-q-wrap">
+              <span class="pill soft-terra">Sync &amp; Vault</span>
+              <span>How do multiple projects, separate Obsidian vaults, and project nicknames stay organized?</span>
+            </div>
+          </summary>
+          <div class="faq-body">
+            <p>Every project maps in <code>~/.config/google-ecosystem/projects.json</code> with its own canonical <code>tag</code>, <code>vault</code> path, and <code>folder</code>. When you run <code>handoff-sync pull --include-inbox</code>, each incoming Cloud <code>_Inbox/</code> plan routes into the right vault&rsquo;s <code>_Handoff/</code> with the right <code>&lt;TAG&gt;</code>.</p>
+            <p>Use repeatable <code>--alias</code> flags during <code>ecosystem-init --register-only</code> so short nicknames map back to the same canonical project (markers with <code>alias_of</code> prevent duplicate snapshots).</p>
+          </div>
+        </details>
+
+        <details id="faq-healthz" class="faq-item" data-category="ops" data-keywords="healthz 404 health 200 gfe base_url cloud run probe">
+          <summary>
+            <div class="faq-q-wrap">
+              <span class="pill">Cost, Ports &amp; Ops</span>
+              <span>Why does <code>GET /healthz</code> return 404 on Cloud Run while <code>GET /health</code> returns 200?</span>
+            </div>
+          </summary>
+          <div class="faq-body">
+            <p>Google Cloud Run&rsquo;s Front End (GFE) reserves <code>/healthz</code> at the load-balancer edge and returns <code>404</code> before requests reach the Python server.</p>
+            <p><strong>Fix:</strong> Always probe <code>GET &lt;BASE_URL&gt;/health</code> for liveness checks; unauthenticated requests to <code>/mcp</code> should return <code>401</code> (fail-closed OAuth).</p>
+          </div>
+        </details>
+
+        <details id="faq-rollback" class="faq-item" data-category="ops" data-keywords="rollback uninstall remove disconnect project cleanup revert">
+          <summary>
+            <div class="faq-q-wrap">
+              <span class="pill">Cost, Ports &amp; Ops</span>
+              <span>How do I disconnect a project or roll everything back cleanly?</span>
+            </div>
+          </summary>
+          <div class="faq-body">
+            <p>Because existing repos are registered externally, disconnection is non-destructive:</p>
+            <p>1) Remove the project entry from <code>~/.config/google-ecosystem/projects.json</code> (and <code>.ecosystem.json</code> only if Track A created it).<br/>
+               2) Archive any unwanted notes inside <code>_Handoff/</code> into <code>_Handoff/old/</code>.<br/>
+               3) Optionally delete the connector in Chrome (or delete the Cloud Run service) and remove skill symlinks in <code>~/.gemini/config/skills/</code>.</p>
+          </div>
+        </details>
+      </div>
+
+      <div id="faq-empty" class="faq-empty" hidden>
+        <p style="margin: 0 0 10px;">No FAQ answers matched your search or category filter.</p>
+        <button id="faq-clear-btn" class="btn-player" type="button">Clear Filter</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const reducedMotionQuery = window.matchMedia
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : { matches: false };
+
+      const state = {
+        theme: "warm-paper",
+        activeTrack: "track-new",
+        activeUseCase: "uc-feature",
+        activeLoopMode: "web",
+        faqCategory: "all",
+        faqQuery: "",
+        loopPlayer: { step: 0, playing: false, timerId: null },
+      };
+
+      const ALL_NODES = ["node-notebook", "node-web", "node-hub", "node-antigravity", "node-colab"];
+      const ALL_EDGES = ["edge-nb-web", "edge-web-hub", "edge-hub-agy", "edge-agy-nb", "edge-agy-colab", "edge-colab-hub"];
+      const EDGE_LABELS = {
+        "edge-nb-web": ["lbl-nb-web"],
+        "edge-web-hub": ["lbl-web-hub-1", "lbl-web-hub-2"],
+        "edge-hub-agy": ["lbl-hub-agy"],
+        "edge-agy-nb": ["lbl-agy-nb"],
+        "edge-agy-colab": ["lbl-agy-colab"],
+        "edge-colab-hub": ["lbl-colab-hub"],
+      };
+
+      const LOOP_MODES = {
+        web: [
+          {
+            nodes: ["node-web"],
+            activeNodes: ["node-web"],
+            edges: [],
+            flows: [],
+            brakes: ["secrets"],
+            actor: "Step 1 · User types in Gemini Web App",
+            actorTone: "soft-teal",
+            command: '@GitHub / @HF read projects/INDEX.md + snapshot.md and draft "Auth Refresh"',
+            typeAnimate: true,
+            badges: [["@GitHub / @HF bound ✓", "soft-amber"], ["Draft -> Approved ✓", "soft-green"]],
+            narration: "<strong>Step 1 — User types in Gemini Web App:</strong> Bind <code>@GitHub MCP Server</code> (or <code>@Hugging Face</code> / Cloud Run), match your folder via <code>projects/INDEX.md</code>, draft, and approve.",
+          },
+          {
+            nodes: ["node-web", "node-hub"],
+            activeNodes: ["node-hub"],
+            edges: ["edge-web-hub"],
+            flows: [{ edgeId: "edge-web-hub", packetId: "packet-1", drawEdge: true, reverse: false, delayMs: 0, durationMs: 850 }],
+            brakes: ["secrets", "cap"],
+            actor: "Step 2 · Timestamped plan lands in projects/<slug>/inbox/",
+            actorTone: "soft-green",
+            command: "projects/example-app/inbox/auth-refresh-20261203-2100.md (status: approved)",
+            typeAnimate: false,
+            badges: [["-YYYYMMDD-HHMM latest ✓", "soft-green"], ["GitHub · HF · Cloud Run · Drive", "soft-teal"]],
+            narration: "<strong>Step 2 — Plan staged inside <code>projects/example-app/inbox/</code>:</strong> Saved with a <code>-YYYYMMDD-HHMM</code> datetime suffix so both humans and tools see the latest plan (code repos stay untouched).",
+          },
+          {
+            nodes: ["node-web", "node-hub", "node-antigravity"],
+            activeNodes: ["node-antigravity"],
+            edges: ["edge-web-hub", "edge-hub-agy"],
+            flows: [{ edgeId: "edge-hub-agy", packetId: "packet-1", drawEdge: true, reverse: false, delayMs: 0, durationMs: 850 }],
+            brakes: ["secrets", "zerotouch", "old"],
+            actor: "Step 3 · User types in Antigravity IDE",
+            actorTone: "soft-teal",
+            command: "run handoff-sync",
+            typeAnimate: true,
+            badges: [["_Handoff/EX plan - auth-refresh-20261203-2100.md ✓", "soft-green"], ["Archived to inbox/old/ 🔒", "soft-teal"]],
+            narration: "<strong>Step 3 — User runs <code>handoff-sync</code> in Antigravity:</strong> Lints secrets/model words, auto-tags <code>EX</code>, archives the consumed inbox plan to <code>inbox/old/</code>, and leaves Master/Diary untouched.",
+          },
+          {
+            nodes: ["node-web", "node-hub", "node-antigravity", "node-notebook", "node-colab"],
+            activeNodes: ["node-notebook", "node-colab"],
+            edges: ["edge-web-hub", "edge-hub-agy", "edge-agy-nb", "edge-agy-colab"],
+            flows: [
+              { edgeId: "edge-agy-nb", packetId: "packet-0", drawEdge: true, reverse: false, delayMs: 0, durationMs: 950 },
+              { edgeId: "edge-agy-colab", packetId: "packet-2", drawEdge: true, reverse: false, delayMs: 120, durationMs: 950 },
+            ],
+            brakes: ["secrets", "zerotouch"],
+            actor: "Step 4 · Antigravity updates Notebook & Colab",
+            actorTone: "soft-green",
+            command: "upload finished doc -> Gemini Notebook && sync eval script -> Colab + Drive",
+            typeAnimate: false,
+            badges: [["Notebook updated for study ✓", "soft-terra"], ["Heavy weights stay in Drive ✓", "soft-green"]],
+            narration: "<strong>Step 4 — Antigravity shares finished work:</strong> Verified docs go to <strong>Gemini Notebook</strong> for study while updated training scripts move to <strong>Google Colab + Drive</strong>.",
+          },
+          {
+            nodes: ALL_NODES,
+            activeNodes: ["node-hub"],
+            edges: ["edge-web-hub", "edge-hub-agy", "edge-agy-nb", "edge-agy-colab", "edge-colab-hub"],
+            flows: [{ edgeId: "edge-colab-hub", packetId: "packet-0", drawEdge: true, reverse: false, delayMs: 0, durationMs: 850 }],
+            brakes: ["secrets", "cap"],
+            actor: "Step 5 · Colab logs GPU Run Card",
+            actorTone: "soft-terra",
+            command: 'log_run(project="Example App", run_id="eval-01", github_repo="you/agy-handoff-hub", ...)',
+            typeAnimate: true,
+            badges: [["projects/example-app/runs/ saved ✓", "soft-green"], ["<= 16 KiB scorecard ✓", "soft-teal"]],
+            narration: "<strong>Step 5 — Colab sends GPU scores to your hub:</strong> <code>log_run()</code> commits compact metrics to <code>projects/example-app/runs/</code> (on GitHub, HF, or GCS) while weights stay in Drive.",
+          },
+          {
+            nodes: ALL_NODES,
+            activeNodes: ["node-web"],
+            edges: ALL_EDGES,
+            flows: [
+              { edgeId: "edge-nb-web", packetId: "packet-0", drawEdge: true, reverse: false, delayMs: 0, durationMs: 850 },
+              { edgeId: "edge-hub-agy", packetId: "packet-2", drawEdge: false, reverse: true, delayMs: 0, durationMs: 800 },
+              { edgeId: "edge-web-hub", packetId: "packet-1", drawEdge: false, reverse: true, delayMs: 650, durationMs: 900 },
+            ],
+            brakes: ["secrets", "zerotouch", "cap", "old"],
+            actor: "Step 6 · Fresh context returns to Gemini Web App",
+            actorTone: "soft-teal",
+            command: "@GitHub / @HF read projects/INDEX.md + snapshot.md + runs/eval-01",
+            typeAnimate: false,
+            badges: [["Zero web-chat amnesia ✓", "soft-green"], ["Complete Loop Closed ✓", "soft-teal"]],
+            narration: "<strong>Step 6 — Fresh state returns to Gemini Web App:</strong> Next session reads <code>projects/INDEX.md</code>, your latest <code>snapshot.md</code>, Colab scores, and updated Notebook sources automatically.",
+          },
+        ],
+
+        antigravity: [
+          {
+            nodes: ["node-antigravity"],
+            activeNodes: ["node-antigravity"],
+            edges: [],
+            flows: [],
+            brakes: ["zerotouch"],
+            actor: "Step 1 · User starts inside Antigravity IDE",
+            actorTone: "soft-teal",
+            command: "/ecosystem-loop -> inspect active repo + hit unfamiliar API blocker -> pause",
+            typeAnimate: true,
+            badges: [["Zero-touch Master 🔒", "soft-green"], ["0 wasted retry loops ✓", "soft-teal"]],
+            narration: "<strong>Step 1 — User types in Antigravity IDE:</strong> On a live repo (or when hitting a tricky mid-build bug), trigger <code>/ecosystem-loop</code> instead of burning coding tokens.",
+          },
+          {
+            nodes: ["node-antigravity", "node-notebook", "node-hub"],
+            activeNodes: ["node-notebook", "node-hub"],
+            edges: ["edge-agy-nb", "edge-hub-agy"],
+            flows: [
+              { edgeId: "edge-agy-nb", packetId: "packet-0", drawEdge: true, reverse: false, delayMs: 0, durationMs: 950 },
+              { edgeId: "edge-hub-agy", packetId: "packet-1", drawEdge: true, reverse: true, delayMs: 120, durationMs: 850 },
+            ],
+            brakes: ["secrets", "cap"],
+            actor: "Step 2 · Context pushed to Notebook & Hub snapshot",
+            actorTone: "soft-green",
+            command: "create_source(notebook_id) && handoff-sync push-snapshot -> projects/<slug>/snapshot.md + INDEX.md",
+            typeAnimate: false,
+            badges: [["list_sources deduped ✓", "soft-teal"], ["snapshot.md + INDEX.md ✓", "soft-green"]],
+            narration: "<strong>Step 2 — Blocker sent to Notebook &amp; Hub:</strong> Antigravity uploads clean error notes to <strong>Gemini Notebook</strong> and commits <code>projects/&lt;slug&gt;/snapshot.md</code> + updated <code>projects/INDEX.md</code>.",
+          },
+          {
+            nodes: ["node-antigravity", "node-notebook", "node-hub", "node-web"],
+            activeNodes: ["node-web"],
+            edges: ["edge-agy-nb", "edge-hub-agy", "edge-nb-web", "edge-web-hub"],
+            flows: [
+              { edgeId: "edge-nb-web", packetId: "packet-0", drawEdge: true, reverse: false, delayMs: 0, durationMs: 850 },
+              { edgeId: "edge-web-hub", packetId: "packet-1", drawEdge: true, reverse: true, delayMs: 120, durationMs: 850 },
+            ],
+            brakes: ["secrets"],
+            actor: "Step 3 · User diagnoses & plans in Gemini Web App",
+            actorTone: "soft-teal",
+            command: '@GitHub / @HF read snapshot.md + attached Notebook, draft "Driver Fix"',
+            typeAnimate: true,
+            badges: [["Grounded in live repo state ✓", "soft-teal"], ["Draft -> Approved ✓", "soft-green"]],
+            narration: "<strong>Step 3 — User opens Gemini Web App:</strong> Both your Notebook error notes and readable <code>snapshot.md</code> are right there so you research cheaply and approve a fix plan.",
+          },
+          {
+            nodes: ["node-antigravity", "node-notebook", "node-hub", "node-web"],
+            activeNodes: ["node-hub"],
+            edges: ["edge-agy-nb", "edge-hub-agy", "edge-nb-web", "edge-web-hub"],
+            flows: [{ edgeId: "edge-web-hub", packetId: "packet-1", drawEdge: false, reverse: false, delayMs: 0, durationMs: 850 }],
+            brakes: ["secrets", "cap"],
+            actor: "Step 4 · Approved fix staged with datetime suffix",
+            actorTone: "soft-green",
+            command: "projects/live-repo/inbox/driver-fix-20261203-2100.md (status: approved)",
+            typeAnimate: false,
+            badges: [["0 secrets ✓", "soft-green"], ["-YYYYMMDD-HHMM latest ✓", "soft-teal"]],
+            narration: "<strong>Step 4 — Approved fix queued in <code>inbox/</code>:</strong> Saved with a <code>-YYYYMMDD-HHMM</code> suffix inside <code>projects/live-repo/inbox/</code> (zero commits inside your active code repo).",
+          },
+          {
+            nodes: ["node-antigravity", "node-notebook", "node-hub", "node-web"],
+            activeNodes: ["node-antigravity"],
+            edges: ["edge-agy-nb", "edge-hub-agy", "edge-nb-web", "edge-web-hub"],
+            flows: [{ edgeId: "edge-hub-agy", packetId: "packet-2", drawEdge: false, reverse: false, delayMs: 0, durationMs: 850 }],
+            brakes: ["secrets", "zerotouch", "old"],
+            actor: "Step 5 · User types in Antigravity IDE to resume",
+            actorTone: "soft-teal",
+            command: "run handoff-sync -> _Handoff/LP plan - driver-fix-20261203-2100.md -> Build Fix!",
+            typeAnimate: true,
+            badges: [["Landed in _Handoff/ ✓", "soft-green"], ["Existing files untouched 🔒", "soft-green"]],
+            narration: "<strong>Step 5 — User runs <code>handoff-sync</code> in Antigravity:</strong> The timestamped fix plan lands in <code>_Handoff/</code> with existing Master notes untouched so coding resumes cleanly.",
+          },
+        ],
+
+        colab: [
+          {
+            nodes: ["node-colab"],
+            activeNodes: ["node-colab"],
+            edges: [],
+            flows: [],
+            brakes: ["secrets"],
+            actor: "Step 1 · User starts in Google Colab + Drive",
+            actorTone: "soft-terra",
+            command: "Train or benchmark checkpoint on Colab GPU; store weights in Drive ML-Hub",
+            typeAnimate: false,
+            badges: [["Heavy weights stay in Drive ✓", "soft-green"]],
+            narration: "<strong>Step 1 — User runs GPU experiment in Google Colab:</strong> Heavy datasets and model checkpoints live in Drive <code>ML-Hub/</code>—never inside Git or Obsidian.",
+          },
+          {
+            nodes: ["node-colab", "node-hub"],
+            activeNodes: ["node-hub"],
+            edges: ["edge-colab-hub"],
+            flows: [{ edgeId: "edge-colab-hub", packetId: "packet-0", drawEdge: true, reverse: false, delayMs: 0, durationMs: 850 }],
+            brakes: ["secrets", "cap"],
+            actor: "Step 2 · Colab logs Run Card to GitHub or HF",
+            actorTone: "soft-green",
+            command: 'log_run(project="Example App", run_id="eval-02", hf_repo="you/agy-handoff-hub", ...)',
+            typeAnimate: true,
+            badges: [["<= 16 KiB JSON validated ✓", "soft-teal"], ["projects/example-app/runs/ ✓", "soft-green"]],
+            narration: "<strong>Step 2 — Run Card committed to project folder:</strong> <code>log_run()</code> pushes validated metrics to <code>projects/example-app/runs/</code> on HF, GitHub, or GCS.",
+          },
+          {
+            nodes: ["node-colab", "node-hub", "node-web"],
+            activeNodes: ["node-web"],
+            edges: ["edge-colab-hub", "edge-web-hub"],
+            flows: [{ edgeId: "edge-web-hub", packetId: "packet-1", drawEdge: true, reverse: true, delayMs: 0, durationMs: 850 }],
+            brakes: ["secrets", "cap"],
+            actor: "Step 3 · User opens Gemini Web App",
+            actorTone: "soft-teal",
+            command: '@GitHub / @HF read projects/example-app/runs/ -> draft "Tune LR"',
+            typeAnimate: true,
+            badges: [["Live eval-02 metrics loaded ✓", "soft-teal"], ["Draft -> Approved ✓", "soft-green"]],
+            narration: "<strong>Step 3 — Gemini Web App plans from real numbers:</strong> <code>@GitHub</code> or <code>@Hugging Face</code> reads your latest Run Card scores directly so tuning plans stay evidence-based.",
+          },
+          {
+            nodes: ["node-colab", "node-hub", "node-web", "node-antigravity"],
+            activeNodes: ["node-antigravity"],
+            edges: ["edge-colab-hub", "edge-web-hub", "edge-hub-agy"],
+            flows: [
+              { edgeId: "edge-web-hub", packetId: "packet-1", drawEdge: false, reverse: false, delayMs: 0, durationMs: 700 },
+              { edgeId: "edge-hub-agy", packetId: "packet-2", drawEdge: true, reverse: false, delayMs: 550, durationMs: 850 },
+            ],
+            brakes: ["secrets", "zerotouch"],
+            actor: "Step 4 · User types run handoff-sync in Antigravity",
+            actorTone: "soft-teal",
+            command: "run handoff-sync -> _Handoff/EX plan - tune-lr-20261203-2100.md -> Edit train.py",
+            typeAnimate: true,
+            badges: [["Auto-tagged EX ✓", "soft-green"], ["Code shipped to GitHub ✓", "soft-teal"]],
+            narration: "<strong>Step 4 — Plan syncs to Antigravity for implementation:</strong> Antigravity pulls the timestamped tuning plan into <code>_Handoff/</code> and updates <code>train.py</code> cleanly.",
+          },
+          {
+            nodes: ALL_NODES,
+            activeNodes: ["node-colab", "node-notebook"],
+            edges: ["edge-colab-hub", "edge-web-hub", "edge-hub-agy", "edge-agy-colab", "edge-agy-nb"],
+            flows: [
+              { edgeId: "edge-agy-colab", packetId: "packet-2", drawEdge: true, reverse: false, delayMs: 0, durationMs: 950 },
+              { edgeId: "edge-agy-nb", packetId: "packet-0", drawEdge: true, reverse: false, delayMs: 120, durationMs: 950 },
+            ],
+            brakes: ["secrets", "zerotouch", "old"],
+            actor: "Step 5 · Updated scripts & results loop back",
+            actorTone: "soft-green",
+            command: "sync updated script -> Colab && push summary -> Gemini Notebook",
+            typeAnimate: false,
+            badges: [["Ready for eval-03 ✓", "soft-green"], ["Old plans archived cleanly", "soft-teal"]],
+            narration: "<strong>Step 5 — Ready for the next GPU iteration:</strong> Updated training code flows back to <strong>Google Colab + Drive</strong> while summaries update <strong>Gemini Notebook</strong>.",
+          },
+        ],
+
+        notebook: [
+          {
+            nodes: ["node-notebook"],
+            activeNodes: ["node-notebook"],
+            edges: [],
+            flows: [],
+            brakes: ["secrets"],
+            actor: "Step 1 · User starts in Gemini Notebook",
+            actorTone: "soft-terra",
+            command: "Gather specs, papers, and prior architecture notes in Notebook",
+            typeAnimate: false,
+            badges: [["Grounded Q&A & Audio ✓", "soft-terra"], ["0 coding tokens spent", "soft-green"]],
+            narration: "<strong>Step 1 — User starts by studying in Gemini Notebook:</strong> Build a grounded research library with Q&amp;A or Audio Overviews before opening a single code file.",
+          },
+          {
+            nodes: ["node-notebook", "node-web"],
+            activeNodes: ["node-web"],
+            edges: ["edge-nb-web"],
+            flows: [{ edgeId: "edge-nb-web", packetId: "packet-0", drawEdge: true, reverse: false, delayMs: 0, durationMs: 850 }],
+            brakes: ["secrets"],
+            actor: "Step 2 · User attaches Notebook in Gemini Web App",
+            actorTone: "soft-teal",
+            command: '@GitHub / @HF read projects/INDEX.md and draft "Auth Refresh" plan',
+            typeAnimate: true,
+            badges: [["+ NotebookLM attached ✓", "soft-teal"], ["Draft -> Approved ✓", "soft-green"]],
+            narration: "<strong>Step 2 — User moves research into Gemini Web App:</strong> Attach the Notebook via <strong>+ → NotebookLM</strong>, bind <code>@GitHub</code> or <code>@HF</code>, match your folder via <code>INDEX.md</code>, and approve.",
+          },
+          {
+            nodes: ["node-notebook", "node-web", "node-hub"],
+            activeNodes: ["node-hub"],
+            edges: ["edge-nb-web", "edge-web-hub"],
+            flows: [{ edgeId: "edge-web-hub", packetId: "packet-1", drawEdge: true, reverse: false, delayMs: 0, durationMs: 850 }],
+            brakes: ["secrets", "cap"],
+            actor: "Step 3 · Timestamped plan staged in Hub inbox/",
+            actorTone: "soft-green",
+            command: "projects/example-app/inbox/auth-refresh-20261203-2100.md (status: approved)",
+            typeAnimate: false,
+            badges: [["0 secrets ✓", "soft-green"], ["-YYYYMMDD-HHMM cap <= 200 KiB ✓", "soft-teal"]],
+            narration: "<strong>Step 3 — Plan staged in isolated project folder:</strong> Approved Markdown plan waits in <code>projects/example-app/inbox/</code> with a datetime suffix.",
+          },
+          {
+            nodes: ["node-notebook", "node-web", "node-hub", "node-antigravity"],
+            activeNodes: ["node-antigravity"],
+            edges: ["edge-nb-web", "edge-web-hub", "edge-hub-agy"],
+            flows: [{ edgeId: "edge-hub-agy", packetId: "packet-1", drawEdge: true, reverse: false, delayMs: 0, durationMs: 850 }],
+            brakes: ["secrets", "zerotouch", "old"],
+            actor: "Step 4 · User types run handoff-sync in Antigravity",
+            actorTone: "soft-teal",
+            command: "run handoff-sync",
+            typeAnimate: true,
+            badges: [["_Handoff/EX plan - auth-refresh-20261203-2100.md ✓", "soft-green"], ["Master untouched 🔒", "soft-green"]],
+            narration: "<strong>Step 4 — User syncs &amp; builds in Antigravity:</strong> Antigravity tags the plan into <code>_Handoff/</code>, archives remote to <code>inbox/old/</code>, and ships code to GitHub.",
+          },
+          {
+            nodes: ALL_NODES,
+            activeNodes: ["node-colab", "node-notebook"],
+            edges: ["edge-nb-web", "edge-web-hub", "edge-hub-agy", "edge-agy-nb", "edge-agy-colab"],
+            flows: [
+              { edgeId: "edge-agy-nb", packetId: "packet-0", drawEdge: true, reverse: false, delayMs: 0, durationMs: 950 },
+              { edgeId: "edge-agy-colab", packetId: "packet-2", drawEdge: true, reverse: false, delayMs: 120, durationMs: 950 },
+            ],
+            brakes: ["secrets", "zerotouch"],
+            actor: "Step 5 · Antigravity pushes docs & scripts",
+            actorTone: "soft-green",
+            command: "create_source(notebook_id) && sync updated eval script -> Colab",
+            typeAnimate: false,
+            badges: [["Notebook grows smarter ✓", "soft-terra"], ["Colab scripts updated ✓", "soft-green"]],
+            narration: "<strong>Step 5 — Knowledge &amp; GPU scripts sent outward:</strong> Finished docs feed back into <strong>Gemini Notebook</strong> while training scripts update <strong>Google Colab + Drive</strong>.",
+          },
+          {
+            nodes: ALL_NODES,
+            activeNodes: ["node-hub"],
+            edges: ALL_EDGES,
+            flows: [{ edgeId: "edge-colab-hub", packetId: "packet-0", drawEdge: true, reverse: false, delayMs: 0, durationMs: 850 }],
+            brakes: ["secrets", "cap"],
+            actor: "Step 6 · Colab posts GPU Run Card",
+            actorTone: "soft-terra",
+            command: 'log_run(project="Example App", run_id="eval-01", github_repo="you/agy-handoff-hub")',
+            typeAnimate: true,
+            badges: [["projects/example-app/runs/ saved ✓", "soft-green"], ["<= 16 KiB cap ✓", "soft-teal"]],
+            narration: "<strong>Step 6 — Colab logs measured results to Hub:</strong> A compact JSON Run Card lands in <code>projects/example-app/runs/</code> without bloating code history or Obsidian.",
+          },
+          {
+            nodes: ALL_NODES,
+            activeNodes: ["node-web"],
+            edges: ALL_EDGES,
+            flows: [
+              { edgeId: "edge-hub-agy", packetId: "packet-2", drawEdge: false, reverse: true, delayMs: 0, durationMs: 800 },
+              { edgeId: "edge-web-hub", packetId: "packet-1", drawEdge: false, reverse: true, delayMs: 650, durationMs: 900 },
+              { edgeId: "edge-nb-web", packetId: "packet-0", drawEdge: false, reverse: false, delayMs: 700, durationMs: 850 },
+            ],
+            brakes: ["secrets", "zerotouch", "cap", "old"],
+            actor: "Step 7 · Full return into Gemini Web App",
+            actorTone: "soft-teal",
+            command: "@GitHub / @HF read INDEX.md + snapshot.md + eval-01 + Notebook synced!",
+            typeAnimate: false,
+            badges: [["Maximum Closed Loop Complete ✓", "soft-green"]],
+            narration: "<strong>Step 7 — Complete cycle returns to Gemini Web App:</strong> <code>INDEX.md</code>, readable <code>snapshot.md</code>, Colab Run Cards, and updated Notebook sources converge for your next sprint.",
+          },
+        ],
+      };
+
+      const body = document.body;
+      const themeBtn = document.getElementById("theme-toggle");
+      const themeLabel = document.getElementById("theme-label");
+      const iconSun = document.getElementById("icon-sun");
+      const iconMoon = document.getElementById("icon-moon");
+
+      function applyTheme(theme) {
+        const next = theme === "tokyo-obsidian" ? "tokyo-obsidian" : "warm-paper";
+        state.theme = next;
+        body.setAttribute("data-theme", next);
+        const isDark = next === "tokyo-obsidian";
+        if (themeLabel) themeLabel.textContent = isDark ? "Light Mode" : "Dark Mode";
+        if (iconSun) iconSun.classList.toggle("hidden-icon", !isDark);
+        if (iconMoon) iconMoon.classList.toggle("hidden-icon", isDark);
+      }
+
+      if (themeBtn) {
+        themeBtn.addEventListener("click", function () {
+          applyTheme(state.theme === "tokyo-obsidian" ? "warm-paper" : "tokyo-obsidian");
+        });
+      }
+      applyTheme("warm-paper");
+
+      const trackButtons = Array.from(document.querySelectorAll("[data-track]"));
+      const trackPanels = {
+        "track-new": document.getElementById("panel-track-new"),
+        "track-existing": document.getElementById("panel-track-existing"),
+      };
+
+      function selectTrack(trackId) {
+        if (!trackPanels[trackId]) return;
+        state.activeTrack = trackId;
+        trackButtons.forEach(function (btn) {
+          btn.setAttribute("aria-selected", btn.getAttribute("data-track") === trackId ? "true" : "false");
+        });
+        Object.keys(trackPanels).forEach(function (key) {
+          trackPanels[key].hidden = key !== trackId;
+        });
+      }
+
+      trackButtons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          selectTrack(btn.getAttribute("data-track"));
+        });
+      });
+
+      const ucButtons = Array.from(document.querySelectorAll("[data-uc]"));
+      const ucPanels = {
+        "uc-feature": document.getElementById("panel-uc-feature"),
+        "uc-detour": document.getElementById("panel-uc-detour"),
+        "uc-post": document.getElementById("panel-uc-post"),
+        "uc-colab": document.getElementById("panel-uc-colab"),
+        "uc-drive": document.getElementById("panel-uc-drive"),
+      };
+
+      function selectUseCase(ucId) {
+        if (!ucPanels[ucId]) return;
+        state.activeUseCase = ucId;
+        ucButtons.forEach(function (btn) {
+          btn.setAttribute("aria-selected", btn.getAttribute("data-uc") === ucId ? "true" : "false");
+        });
+        Object.keys(ucPanels).forEach(function (key) {
+          ucPanels[key].hidden = key !== ucId;
+        });
+      }
+
+      ucButtons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          selectUseCase(btn.getAttribute("data-uc"));
+        });
+      });
+
+      function fallbackCopyText(text) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.top = "-9999px";
+        ta.style.left = "-9999px";
+        ta.style.opacity = "0";
+        ta.style.pointerEvents = "none";
+        document.body.appendChild(ta);
+        try {
+          ta.focus();
+          ta.select();
+          ta.setSelectionRange(0, text.length);
+          return Boolean(document.execCommand && document.execCommand("copy"));
+        } catch (_err) {
+          return false;
+        } finally {
+          document.body.removeChild(ta);
+        }
+      }
+
+      function copyFromElement(btn, preEl, successText) {
+        if (!preEl) return;
+        const text = preEl.textContent || "";
+        const original = btn.getAttribute("data-original-label") || btn.textContent;
+        btn.setAttribute("data-original-label", original);
+
+        function markCopied(ok) {
+          if (btn._copyTimer) {
+            window.clearTimeout(btn._copyTimer);
+            btn._copyTimer = null;
+          }
+          btn.textContent = ok ? successText : "Open & Copy Manually";
+          btn.setAttribute("data-copied", ok ? "true" : "false");
+          btn._copyTimer = window.setTimeout(function () {
+            btn._copyTimer = null;
+            btn.textContent = original;
+            btn.removeAttribute("data-copied");
+          }, 1500);
+        }
+
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          navigator.clipboard.writeText(text).then(
+            function () { markCopied(true); },
+            function () { markCopied(fallbackCopyText(text)); }
+          );
+        } else {
+          markCopied(fallbackCopyText(text));
+        }
+      }
+
+      document.querySelectorAll("[data-copy-target]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const targetId = btn.getAttribute("data-copy-target");
+          const targetPre = targetId ? document.getElementById(targetId) : null;
+          copyFromElement(btn, targetPre, "Copied to Clipboard!");
+        });
+      });
+
+      document.querySelectorAll(".copy-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const wrap = btn.closest(".code-wrap");
+          const pre = wrap ? wrap.querySelector("pre") : null;
+          copyFromElement(btn, pre, "Copied");
+        });
+      });
+
+      // Enter-Anywhere Progressive Closed-Loop Player
+      const loopEl = document.getElementById("player-closed-loop");
+      const loopCounter = document.getElementById("loop-step-counter");
+      const loopNarration = document.getElementById("loop-narration");
+      const loopActor = document.getElementById("loop-actor");
+      const loopTyped = document.getElementById("loop-typed");
+      const loopCaret = document.getElementById("loop-caret");
+      const loopBadges = document.getElementById("loop-badges");
+      const loopProgress = document.getElementById("loop-progress");
+      const loopDots = document.getElementById("loop-dots");
+      const reducedBadge = document.getElementById("reduced-motion-badge");
+
+      let typeTimer = null;
+      let timeoutIds = [];
+      let rafIds = [];
+
+      if (reducedBadge) {
+        reducedBadge.hidden = !reducedMotionQuery.matches;
+      }
+
+      function clearLoopAnimations() {
+        if (typeTimer) { window.clearInterval(typeTimer); typeTimer = null; }
+        timeoutIds.forEach(function (id) { window.clearTimeout(id); });
+        timeoutIds = [];
+        rafIds.forEach(function (id) { window.cancelAnimationFrame(id); });
+        rafIds = [];
+        ["packet-0", "packet-1", "packet-2"].forEach(function (pid) {
+          const pk = document.getElementById(pid);
+          if (pk) pk.setAttribute("opacity", "0");
+        });
+      }
+
+      function typeCommand(text, animate) {
+        if (typeTimer) { window.clearInterval(typeTimer); typeTimer = null; }
+        if (!loopTyped || !loopCaret) return;
+        loopCaret.style.display = animate ? "inline-block" : "none";
+        if (!animate || reducedMotionQuery.matches) {
+          loopTyped.textContent = text;
+          return;
+        }
+        loopTyped.textContent = "";
+        let i = 0;
+        typeTimer = window.setInterval(function () {
+          i += 1;
+          loopTyped.textContent = text.slice(0, i);
+          if (i >= text.length) {
+            window.clearInterval(typeTimer);
+            typeTimer = null;
+          }
+        }, 22);
+      }
+
+      function runEdgeFlow(flow) {
+        const path = document.getElementById(flow.edgeId);
+        const packet = document.getElementById(flow.packetId);
+        if (!path) return;
+        const len = path.getTotalLength();
+        if (!len) return;
+
+        if (reducedMotionQuery.matches) {
+          path.style.strokeDasharray = flow.edgeId === "edge-agy-colab" ? "6 4" : "";
+          path.style.strokeDashoffset = "0";
+          return;
+        }
+
+        const initialOffset = flow.reverse ? -len : len;
+        if (flow.drawEdge) {
+          path.style.strokeDasharray = String(len);
+          path.style.strokeDashoffset = String(initialOffset);
+        }
+
+        const tid = window.setTimeout(function () {
+          if (packet) packet.setAttribute("opacity", "1");
+          const start = performance.now();
+          const duration = flow.durationMs || 850;
+          function tick(now) {
+            const t = Math.min(1, (now - start) / duration);
+            const eased = 1 - Math.pow(1 - t, 3);
+            if (flow.drawEdge) {
+              path.style.strokeDashoffset = String(initialOffset * (1 - eased));
+            }
+            if (packet) {
+              const dist = flow.reverse ? len * (1 - eased) : len * eased;
+              const pt = path.getPointAtLength(dist);
+              packet.setAttribute("transform", "translate(" + pt.x + "," + pt.y + ")");
+            }
+            if (t < 1) {
+              rafIds.push(window.requestAnimationFrame(tick));
+            } else {
+              if (flow.drawEdge) {
+                path.style.strokeDasharray = flow.edgeId === "edge-agy-colab" ? "6 4" : "";
+                path.style.strokeDashoffset = "0";
+              }
+              if (packet) packet.setAttribute("opacity", "0");
+            }
+          }
+          rafIds.push(window.requestAnimationFrame(tick));
+        }, flow.delayMs || 0);
+        timeoutIds.push(tid);
+      }
+
+      function renderLoopStep(idx) {
+        clearLoopAnimations();
+        const steps = LOOP_MODES[state.activeLoopMode] || LOOP_MODES.web;
+        const step = Math.max(0, Math.min(steps.length - 1, idx));
+        state.loopPlayer.step = step;
+        const st = steps[step];
+
+        if (loopCounter) loopCounter.textContent = "Step " + (step + 1) + " of " + steps.length;
+        if (loopProgress) loopProgress.style.width = Math.round(((step + 1) / steps.length) * 100) + "%";
+        if (loopNarration) loopNarration.innerHTML = st.narration;
+
+        if (loopActor) {
+          loopActor.textContent = st.actor;
+          loopActor.className = "pill " + st.actorTone;
+        }
+        typeCommand(st.command, st.typeAnimate);
+
+        if (loopBadges) {
+          loopBadges.innerHTML = "";
+          st.badges.forEach(function (pair) {
+            const sp = document.createElement("span");
+            sp.className = "pill " + pair[1];
+            sp.textContent = pair[0];
+            loopBadges.appendChild(sp);
+          });
+        }
+
+        document.querySelectorAll("[data-brake]").forEach(function (el) {
+          el.classList.toggle("is-engaged", st.brakes.indexOf(el.getAttribute("data-brake")) !== -1);
+        });
+
+        if (loopDots) {
+          loopDots.querySelectorAll(".step-dot").forEach(function (d, i) {
+            d.setAttribute("aria-current", i === step ? "step" : "false");
+          });
+        }
+
+        ALL_NODES.forEach(function (nid) {
+          const el = document.getElementById(nid);
+          if (!el) return;
+          el.classList.toggle("is-revealed", st.nodes.indexOf(nid) !== -1);
+          el.classList.toggle("is-active", st.activeNodes.indexOf(nid) !== -1);
+        });
+
+        const drawnSet = {};
+        (st.flows || []).forEach(function (f) {
+          if (f.drawEdge) drawnSet[f.edgeId] = true;
+        });
+
+        ALL_EDGES.forEach(function (eid) {
+          const el = document.getElementById(eid);
+          const visible = st.edges.indexOf(eid) !== -1;
+          if (el) {
+            el.classList.toggle("is-revealed", visible);
+            if (!visible || !drawnSet[eid]) {
+              el.style.strokeDasharray = eid === "edge-agy-colab" ? "6 4" : "";
+              el.style.strokeDashoffset = "0";
+            }
+          }
+          (EDGE_LABELS[eid] || []).forEach(function (lid) {
+            const lbl = document.getElementById(lid);
+            if (lbl) lbl.classList.toggle("is-revealed", visible);
+          });
+        });
+
+        (st.flows || []).forEach(runEdgeFlow);
+      }
+
+      function rebuildLoopDots() {
+        if (!loopDots) return;
+        loopDots.innerHTML = "";
+        const steps = LOOP_MODES[state.activeLoopMode] || LOOP_MODES.web;
+        steps.forEach(function (_s, idx) {
+          const dot = document.createElement("button");
+          dot.type = "button";
+          dot.className = "step-dot";
+          dot.textContent = String(idx + 1);
+          dot.setAttribute("aria-label", "Jump to step " + (idx + 1));
+          dot.addEventListener("click", function () {
+            stopLoopPlay();
+            renderLoopStep(idx);
+          });
+          loopDots.appendChild(dot);
+        });
+      }
+
+      function stopLoopPlay() {
+        if (state.loopPlayer.timerId !== null) {
+          window.clearInterval(state.loopPlayer.timerId);
+          state.loopPlayer.timerId = null;
+        }
+        state.loopPlayer.playing = false;
+        const playBtn = document.getElementById("loop-btn-play");
+        const pauseBtn = document.getElementById("loop-btn-pause");
+        if (playBtn) playBtn.setAttribute("aria-pressed", "false");
+        if (pauseBtn) pauseBtn.setAttribute("aria-pressed", "true");
+      }
+
+      function startLoopPlay() {
+        stopLoopPlay();
+        const steps = LOOP_MODES[state.activeLoopMode] || LOOP_MODES.web;
+        if (reducedMotionQuery.matches) {
+          renderLoopStep((state.loopPlayer.step + 1) % steps.length);
+          return;
+        }
+        if (state.loopPlayer.step >= steps.length - 1) {
+          renderLoopStep(0);
+        }
+        state.loopPlayer.playing = true;
+        const playBtn = document.getElementById("loop-btn-play");
+        const pauseBtn = document.getElementById("loop-btn-pause");
+        if (playBtn) playBtn.setAttribute("aria-pressed", "true");
+        if (pauseBtn) pauseBtn.setAttribute("aria-pressed", "false");
+        state.loopPlayer.timerId = window.setInterval(function () {
+          if (state.loopPlayer.step >= steps.length - 1) {
+            stopLoopPlay();
+            return;
+          }
+          renderLoopStep(state.loopPlayer.step + 1);
+        }, 2900);
+      }
+
+      document.querySelectorAll("[data-loop-mode]").forEach(function (tab) {
+        tab.addEventListener("click", function () {
+          const mode = tab.getAttribute("data-loop-mode");
+          if (!LOOP_MODES[mode]) return;
+          stopLoopPlay();
+          state.activeLoopMode = mode;
+          document.querySelectorAll("[data-loop-mode]").forEach(function (t) {
+            t.setAttribute("aria-selected", t === tab ? "true" : "false");
+          });
+          rebuildLoopDots();
+          renderLoopStep(0);
+        });
+      });
+
+      if (loopEl) {
+        loopEl.querySelectorAll("[data-player-action]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            const action = btn.getAttribute("data-player-action");
+            if (action === "play") {
+              startLoopPlay();
+            } else if (action === "pause") {
+              stopLoopPlay();
+            } else if (action === "prev") {
+              stopLoopPlay();
+              renderLoopStep(state.loopPlayer.step - 1);
+            } else if (action === "next") {
+              stopLoopPlay();
+              renderLoopStep(state.loopPlayer.step + 1);
+            } else if (action === "replay") {
+              stopLoopPlay();
+              renderLoopStep(0);
+              if (!reducedMotionQuery.matches) startLoopPlay();
+            }
+          });
+        });
+      }
+
+      // Searchable & Category-Filterable FAQ Controller
+      const faqSearchEl = document.getElementById("faq-search");
+      const faqCountEl = document.getElementById("faq-count");
+      const faqEmptyEl = document.getElementById("faq-empty");
+      const faqClearBtn = document.getElementById("faq-clear-btn");
+      const faqCatBtns = Array.from(document.querySelectorAll("[data-faq-cat]"));
+      const faqItems = Array.from(document.querySelectorAll("details.faq-item"));
+
+      function filterFaqs() {
+        const query = (state.faqQuery || "").trim().toLowerCase();
+        const cat = state.faqCategory || "all";
+        let visibleCount = 0;
+
+        faqCatBtns.forEach(function (btn) {
+          btn.setAttribute("aria-pressed", btn.getAttribute("data-faq-cat") === cat ? "true" : "false");
+        });
+
+        faqItems.forEach(function (item) {
+          const itemCat = item.getAttribute("data-category") || "";
+          const haystack = ((item.getAttribute("data-keywords") || "") + " " + (item.textContent || "")).toLowerCase();
+          const matchesCat = cat === "all" || itemCat === cat;
+          const matchesQuery = !query || haystack.indexOf(query) !== -1;
+          const show = matchesCat && matchesQuery;
+          item.hidden = !show;
+          if (show) visibleCount += 1;
+        });
+
+        if (faqCountEl) {
+          faqCountEl.textContent = "Showing " + visibleCount + " of " + faqItems.length + " answers";
+        }
+        if (faqEmptyEl) {
+          faqEmptyEl.hidden = visibleCount > 0;
+        }
+      }
+
+      function resetFaqFilters() {
+        state.faqCategory = "all";
+        state.faqQuery = "";
+        if (faqSearchEl) faqSearchEl.value = "";
+        filterFaqs();
+      }
+
+      if (faqSearchEl) {
+        faqSearchEl.addEventListener("input", function () {
+          state.faqQuery = faqSearchEl.value || "";
+          filterFaqs();
+        });
+        faqSearchEl.addEventListener("keydown", function (ev) {
+          if (ev.key === "Escape") {
+            resetFaqFilters();
+          }
+        });
+      }
+
+      faqCatBtns.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          state.faqCategory = btn.getAttribute("data-faq-cat") || "all";
+          filterFaqs();
+        });
+      });
+
+      if (faqClearBtn) {
+        faqClearBtn.addEventListener("click", function () {
+          resetFaqFilters();
+          if (faqSearchEl) faqSearchEl.focus();
+        });
+      }
+
+      function applyHashRoute() {
+        const hash = window.location.hash || "";
+        const scrollBehavior = reducedMotionQuery.matches ? "auto" : "smooth";
+        if (hash === "#track-existing" || hash === "#track-new") {
+          selectTrack(hash.slice(1));
+          const setupSec = document.getElementById("setup-tracks");
+          if (setupSec && typeof setupSec.scrollIntoView === "function") {
+            setupSec.scrollIntoView({ behavior: scrollBehavior, block: "start" });
+          }
+        } else if (hash.indexOf("#uc-") === 0) {
+          const ucId = hash.slice(1);
+          if (ucPanels[ucId]) {
+            selectUseCase(ucId);
+            const playSec = document.getElementById("playbooks");
+            if (playSec && typeof playSec.scrollIntoView === "function") {
+              playSec.scrollIntoView({ behavior: scrollBehavior, block: "start" });
+            }
+          }
+        } else if (hash.indexOf("#faq-") === 0) {
+          const targetFaq = document.getElementById(hash.slice(1));
+          if (targetFaq && targetFaq.classList.contains("faq-item")) {
+            resetFaqFilters();
+            targetFaq.hidden = false;
+            targetFaq.open = true;
+            if (typeof targetFaq.scrollIntoView === "function") {
+              targetFaq.scrollIntoView({
+                behavior: scrollBehavior,
+                block: "nearest",
+              });
+            }
+          }
+        }
+      }
+
+      window.addEventListener("hashchange", applyHashRoute);
+      selectTrack("track-new");
+      selectUseCase("uc-feature");
+      filterFaqs();
+      rebuildLoopDots();
+      renderLoopStep(0);
+      applyHashRoute();
+    })();
+  </script>
+</body>
+</html>
