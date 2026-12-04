@@ -463,10 +463,13 @@ def run_auto_pull(
                 else:
                     cmd_bin = agentapi_bin or "agentapi"
                     safe_title = _sanitize_single_line(f"Review handoff plans for {safe_slug}")
+                    safe_repo = _sanitize_single_line(os.path.realpath(os.path.expanduser(repo_path)))
+                    agents_path = _sanitize_single_line(os.path.join(safe_repo, "AGENTS.md"))
                     joined_paths = ", ".join(plan_paths)
                     prompt = _sanitize_single_line(
-                        f"Review newly landed handoff plan(s) for {safe_slug}: {joined_paths}. "
-                        "Read each plan and AGENTS.md, summarize ordered steps and risks, and wait for human approval before modifying repository files."
+                        f"Review newly landed handoff plan(s) for {safe_slug} in {safe_repo}: {joined_paths}. "
+                        f"Read each plan (and {agents_path} if present) using read_file only (do not run shell commands or modify files), "
+                        "summarize ordered steps and risks, and wait for human approval before modifying repository files."
                     )
                     try:
                         proc = exec_wake(

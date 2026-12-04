@@ -733,6 +733,9 @@ def test_auto_pull_mode1_vs_mode2_wake_consolidation_dedup_and_sanitization(tmp_
     assert cwd == str(repo_a)
     assert cmd[1:4] == ["new-conversation", "--title", "Review handoff plans for alpha-app"]
     assert "\n" not in cmd[-1] and "\r" not in cmd[-1]
+    assert str(repo_a.resolve()) in cmd[-1]
+    assert str((repo_a.resolve() / "AGENTS.md")) in cmd[-1]
+    assert "do not run shell commands" in cmd[-1]
     assert "wait for human approval" in cmd[-1]
 
     # Duplicate hash guard: re-putting the exact same content must NOT wake a second time.
