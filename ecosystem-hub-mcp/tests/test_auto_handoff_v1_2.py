@@ -845,3 +845,216 @@ def test_render_schedule_all_four_targets_and_install_dry_run(tmp_path: Path) ->
 
     with pytest.raises(ValueError, match="Mode 2"):
         render_auto_handoff_schedule(target="systemd", wake="review")
+
+
+def test_render_schedule_mode2_agent_permissions_readonly_and_registry_path(tmp_path: Path) -> None:
+    from ecosystem_hub_mcp.auto_handoff import render_auto_handoff_schedule
+
+    vault = tmp_path / "Obsidian Vault With Spaces"
+    obs_repo = tmp_path / "obs-repo"
+    plain_repo = tmp_path / "plain-repo"
+    vault.mkdir()
+    obs_repo.mkdir()
+    plain_repo.mkdir()
+
+    reg = _write_registry(
+        tmp_path / "projects.json",
+        {
+            "obs-app": {
+                "project": "Obs App",
+                "tag": "OA",
+                "repo": str(obs_repo),
+                "vault": str(vault),
+                "folder": str(vault / "Obs App"),
+            },
+            "plain-app": {
+                "project": "Plain App",
+                "tag": "PA",
+                "repo": str(plain_repo),
+                "obsidian_enabled": False,
+                "handoff_dir": ".handoff",
+            },
+            "obs-alias": {
+                "alias_of": "obs-app",
+                "repo": str(tmp_path / "alias-ignored"),
+                "vault": str(tmp_path / "alias-vault-ignored"),
+            },
+            "unsafe-root": {
+                "project": "Unsafe Root",
+                "tag": "UR",
+                "repo": "/",
+                "obsidian_enabled": False,
+                "handoff_dir": "~",
+            },
+            "unsafe-chars": {
+                "project": "Unsafe Chars",
+                "tag": "UC",
+                "repo": str(tmp_path / "bad*dir"),
+                "obsidian_enabled": False,
+                "handoff_dir": str(tmp_path / "bad)dir"),
+            },
+            "unsafe-linesep": {
+                "project": "Unsafe LineSep",
+                "tag": "UL",
+                "repo": str(tmp_path / "bad\ndir"),
+            },
+        },
+    )
+
+    m2 = render_auto_handoff_schedule(
+        target="antigravity-sidecar",
+        wake="review",
+        tz_name="UTC",
+        registry_path=str(reg),
+        config_dir=tmp_path / "cfg",
+        dry_run=True,
+    )
+    sc2 = json.loads(next(iter(m2["files"].values())))
+    assert "--frozen" in sc2["args"]
+    perms = sc2["agent_permissions"]
+    assert "workspace_uris" not in perms
+    grants = perms["access_grants"]
+    expected = sorted(
+        [
+            f"read_file({(vault / '_Handoff').resolve()})",
+            f"read_file({obs_repo.resolve()})",
+            f"read_file({(plain_repo / '.handoff').resolve()})",
+            f"read_file({plain_repo.resolve()})",
+        ]
+    )
+    assert grants == expected
+    assert all(g.startswith("read_file(") and g.endswith(")") for g in grants)
+    assert not any("write_file(" in g or "command(" in g or "*" in g for g in grants)
+
+    m1 = render_auto_handoff_schedule(
+        target="antigravity-sidecar",
+        wake="none",
+        tz_name="UTC",
+        registry_path=str(reg),
+        config_dir=tmp_path / "cfg",
+        dry_run=True,
+    )
+    sc1 = json.loads(next(iter(m1["files"].values())))
+    assert "--frozen" in sc1["args"]
+    assert "agent_permissions" not in sc1
+
+    # Missing registry produces explicit empty deny-all access_grants list.
+    missing = render_auto_handoff_schedule(
+        target="antigravity-sidecar",
+        wake="review",
+        tz_name="UTC",
+        registry_path=str(tmp_path / "does-not-exist.json"),
+        config_dir=tmp_path / "cfg",
+        dry_run=True,
+    )
+    sc_missing = json.loads(next(iter(missing["files"].values())))
+    assert sc_missing["agent_permissions"] == {"access_grants": []}
+
+
+def test_render_schedule_cli_registry_flag(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from ecosystem_hub_mcp.sync import main as sync_main
+
+    repo_cli = tmp_path / "cli-repo"
+    repo_cli.mkdir()
+    reg = _write_registry(
+        tmp_path / "projects.json",
+        {
+            "cli-app": {
+                "project": "CLI App",
+                "tag": "CA",
+                "repo": str(repo_cli),
+                "obsidian_enabled": False,
+                "handoff_dir": str(repo_cli / ".handoff"),
+            }
+        },
+    )
+    rc = sync_main(
+        [
+            "render-schedule",
+            "--target",
+            "antigravity-sidecar",
+            "--wake",
+            "review",
+            "--registry",
+            str(reg),
+            "--config-dir",
+            str(tmp_path / "cfg"),
+            "--tz",
+            "UTC",
+            "--dry-run",
+        ]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    payload = json.loads(next(iter(out["files"].values())))
+    assert "--frozen" in payload["args"]
+    assert payload["agent_permissions"]["access_grants"] == sorted(
+        [
+            f"read_file({repo_cli.resolve()})",
+            f"read_file({(repo_cli / '.handoff').resolve()})",
+        ]
+    )
+
+
+def test_resolve_github_token_fallback_paths_and_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+    from ecosystem_hub_mcp import git_backends
+
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(git_backends.shutil, "which", lambda _cmd: None)
+    monkeypatch.setattr(git_backends.os.path, "isfile", lambda p: p == "/usr/bin/gh")
+    monkeypatch.setattr(git_backends.os, "access", lambda p, _m: p == "/usr/bin/gh")
+
+    seen_calls: list[tuple[list[str], int | None]] = []
+
+    def fake_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+        seen_calls.append((cmd, kwargs.get("timeout")))
+        return subprocess.CompletedProcess(cmd, 0, stdout="tok-from-fallback\n", stderr="")
+
+    monkeypatch.setattr(git_backends.subprocess, "run", fake_run)
+    assert git_backends._resolve_github_token(None) == "tok-from-fallback"
+    assert seen_calls == [(["/usr/bin/gh", "auth", "token"], 15)]
+
+    def timeout_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout", 15))
+
+    monkeypatch.setattr(git_backends.subprocess, "run", timeout_run)
+    with pytest.raises(LintError, match="GitHub authentication required"):
+        git_backends._resolve_github_token(None)
+
+
+def test_find_agentapi_bin_fallback_home_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ecosystem_hub_mcp import auto_handoff
+
+    monkeypatch.setattr(auto_handoff.shutil, "which", lambda _cmd: None)
+    monkeypatch.setattr(auto_handoff.Path, "home", lambda: tmp_path)
+    bin_dir = tmp_path / ".gemini" / "antigravity" / "bin"
+    bin_dir.mkdir(parents=True)
+    exe_name = "agentapi.exe" if auto_handoff.os.name == "nt" else "agentapi"
+    fake_bin = bin_dir / exe_name
+    fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
+
+    assert auto_handoff._find_agentapi_bin() == str(fake_bin)
+
+
+def test_run_vault_doc_check_timeout_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+    from ecosystem_hub_mcp import sync
+
+    dest = tmp_path / "Vault" / "_Handoff"
+    dest.mkdir(parents=True)
+    monkeypatch.setattr(sync, "_find_ecosystem_check_bin", lambda: "/usr/bin/ecosystem-check")
+
+    def fake_timeout(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+        assert kwargs.get("timeout") == 30
+        raise subprocess.TimeoutExpired(cmd, 30)
+
+    monkeypatch.setattr(sync.subprocess, "run", fake_timeout)
+    code_plain, msg_plain = sync.run_vault_doc_check(str(dest), script_path="", plain_folder=True)
+    assert code_plain == 1 and "timed out after 30s" in msg_plain
+
+    code_obs, msg_obs = sync.run_vault_doc_check(str(dest), script_path="", plain_folder=False)
+    assert code_obs == 1 and "timed out after 30s" in msg_obs

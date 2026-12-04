@@ -161,6 +161,77 @@ def _group_canonical_hubs(registry: dict[str, dict[str, Any]]) -> list[tuple[str
     return [(mode, target, slugs) for (mode, target), slugs in grouped.items()]
 
 
+def _find_agentapi_bin() -> str | None:
+    """Locate `agentapi` on PATH or inside `$HOME/.gemini/antigravity/bin`."""
+    on_path = shutil.which("agentapi")
+    if on_path:
+        return on_path
+    exe_name = "agentapi.exe" if os.name == "nt" else "agentapi"
+    fallback = Path.home() / ".gemini" / "antigravity" / "bin" / exe_name
+    if fallback.is_file() and os.access(fallback, os.X_OK):
+        return str(fallback)
+    return None
+
+
+def _is_safe_readonly_grant_dir(raw_path: str) -> str | None:
+    """Resolve and validate a directory path suitable for an unattended `read_file(...)` grant."""
+    if not isinstance(raw_path, str):
+        return None
+    stripped = raw_path.strip()
+    if not stripped:
+        return None
+    if any(ch in stripped for ch in ("*", "(", ")", "\x00")) or LINE_SEP_RE.search(stripped):
+        return None
+    resolved = os.path.realpath(os.path.expanduser(stripped))
+    if not resolved or any(ch in resolved for ch in ("*", "(", ")", "\x00")) or LINE_SEP_RE.search(resolved):
+        return None
+    path_obj = Path(resolved)
+    if path_obj == path_obj.parent:
+        return None
+    if path_obj == Path.home().resolve():
+        return None
+    return resolved
+
+
+def _collect_readonly_access_grants(registry_path: str | None = None) -> list[str]:
+    """Build sorted, deduplicated read-only `read_file(...)` grants for canonical projects."""
+    registry = load_project_registry(registry_path)
+    safe_dirs: set[str] = set()
+    for entry in registry.values():
+        if not isinstance(entry, dict) or entry.get("alias_of"):
+            continue
+        raw_repo = str(entry.get("repo") or "").strip()
+        safe_repo = _is_safe_readonly_grant_dir(raw_repo) if raw_repo else None
+        if safe_repo:
+            safe_dirs.add(safe_repo)
+
+        vault = str(entry.get("vault") or "").strip()
+        raw_handoff_dir = str(entry.get("handoff_dir") or "").strip()
+        is_no_obsidian = (entry.get("obsidian_enabled") is False) or (not vault and bool(raw_handoff_dir))
+
+        candidate_handoff: str | None = None
+        if is_no_obsidian:
+            if raw_handoff_dir:
+                expanded_hd = os.path.expanduser(raw_handoff_dir)
+                if os.path.isabs(expanded_hd):
+                    candidate_handoff = raw_handoff_dir
+                elif safe_repo:
+                    candidate_handoff = os.path.join(safe_repo, expanded_hd)
+            elif safe_repo:
+                candidate_handoff = os.path.join(safe_repo, ".handoff")
+        elif vault:
+            safe_vault = _is_safe_readonly_grant_dir(vault)
+            if safe_vault:
+                candidate_handoff = os.path.join(safe_vault, "_Handoff")
+
+        if candidate_handoff:
+            safe_hd = _is_safe_readonly_grant_dir(candidate_handoff)
+            if safe_hd:
+                safe_dirs.add(safe_hd)
+
+    return [f"read_file({d})" for d in sorted(safe_dirs)]
+
+
 def _default_wake_runner(cmd: list[str], *, cwd: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         cmd,
@@ -384,7 +455,7 @@ def run_auto_pull(
                 plan_paths = [_sanitize_single_line(str(it["path"])) for it in batch if it.get("path")]
 
                 error_msg: str | None = None
-                agentapi_bin = shutil.which("agentapi")
+                agentapi_bin = _find_agentapi_bin()
                 if not repo_path or not os.path.isdir(repo_path):
                     error_msg = f"Target repository directory missing for '{slug}': {repo_path}"
                 elif agentapi_bin is None and wake_runner is None:
@@ -491,6 +562,7 @@ def render_auto_handoff_schedule(
     tz_name: str | None = None,
     install: bool = False,
     config_dir: str | Path | None = None,
+    registry_path: str | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Render (and optionally install) Mode 1 / Mode 2 cross-platform schedule templates."""
@@ -530,6 +602,7 @@ def render_auto_handoff_schedule(
                 "--directory",
                 hub_mcp_dir,
                 "run",
+                "--frozen",
                 "--python",
                 "3.12",
                 "handoff-sync",
@@ -538,6 +611,10 @@ def render_auto_handoff_schedule(
                 wake,
             ],
         }
+        if wake == "review":
+            payload["agent_permissions"] = {
+                "access_grants": _collect_readonly_access_grants(registry_path),
+            }
         base_cfg = (
             Path(config_dir).expanduser().resolve()
             if config_dir is not None
@@ -562,6 +639,7 @@ def render_auto_handoff_schedule(
                 "--directory",
                 hub_mcp_dir,
                 "run",
+                "--frozen",
                 "--python",
                 "3.12",
                 "handoff-sync",
@@ -607,6 +685,7 @@ def render_auto_handoff_schedule(
                 "--directory",
                 hub_mcp_dir,
                 "run",
+                "--frozen",
                 "--python",
                 "3.12",
                 "handoff-sync",
@@ -642,7 +721,7 @@ def render_auto_handoff_schedule(
             else (Path.home() / ".config" / "google-ecosystem" / "schedules").resolve()
         )
         ps_args = (
-            f'--directory "{hub_mcp_dir}" run --python 3.12 '
+            f'--directory "{hub_mcp_dir}" run --frozen --python 3.12 '
             "handoff-sync auto-pull --wake none"
         )
         ps1_txt = (

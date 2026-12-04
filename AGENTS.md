@@ -65,7 +65,7 @@ google-ecosystem/
 Run all checks cleanly before committing any change:
 
 ```bash
-# 1. All 3 unit & integration test suites (expect 104 + 14 + 43 = 161 passed)
+# 1. All 3 unit & integration test suites (expect 109 + 14 + 43 = 166 passed)
 uv --directory ecosystem-hub-mcp run --frozen --python 3.12 pytest -v
 uv --directory notebook-mcp-proxy run --frozen --python 3.12 pytest -v
 uv --directory ecosystem-init run --frozen --python 3.12 pytest -v

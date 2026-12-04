@@ -435,6 +435,26 @@ def _find_ecosystem_check_bin() -> str | None:
     return None
 
 
+def _run_doc_check_cmd(cmd: list[str], fail_msg: str) -> tuple[int, str]:
+    """Execute a vault/folder doc-check subprocess with a hard 30s timeout."""
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return 1, "doc check timed out after 30s."
+    except OSError as exc:
+        return 1, f"doc check failed to launch: {exc}"
+    output = (proc.stdout or proc.stderr or "").strip()
+    if proc.returncode != 0 or "NEEDS A LOOK" in output:
+        return 1, output or fail_msg
+    return 0, output
+
+
 def run_vault_doc_check(
     dest_dir: str,
     script_path: str = DEFAULT_DOC_CHECK_SCRIPT,
@@ -446,16 +466,10 @@ def run_vault_doc_check(
     if plain_folder:
         ecosystem_check_bin = _find_ecosystem_check_bin()
         if ecosystem_check_bin:
-            proc = subprocess.run(
+            return _run_doc_check_cmd(
                 [ecosystem_check_bin, "--plain-folder", real_dest],
-                capture_output=True,
-                text=True,
-                check=False,
+                "ecosystem-check --plain-folder failed.",
             )
-            output = (proc.stdout or proc.stderr or "").strip()
-            if proc.returncode != 0 or "NEEDS A LOOK" in output:
-                return 1, output or "ecosystem-check --plain-folder failed."
-            return 0, output
         return (
             1,
             "Plain-folder check failed: ecosystem-check was not found "
@@ -463,38 +477,18 @@ def run_vault_doc_check(
         )
 
     if script_path and os.path.isfile(script_path):
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                script_path,
-                "--folder",
-                real_dest,
-                "--log",
-                "none",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
+        return _run_doc_check_cmd(
+            [sys.executable, "-B", script_path, "--folder", real_dest, "--log", "none"],
+            "vault_doc_check script failed.",
         )
-        output = (proc.stdout or proc.stderr or "").strip()
-        if proc.returncode != 0 or "NEEDS A LOOK" in output:
-            return 1, output or "vault_doc_check script failed."
-        return 0, output
 
     ecosystem_check_bin = _find_ecosystem_check_bin()
     if ecosystem_check_bin:
         vault_root = os.path.dirname(real_dest)
-        proc = subprocess.run(
+        return _run_doc_check_cmd(
             [ecosystem_check_bin, "--vault", vault_root, "--folder", real_dest],
-            capture_output=True,
-            text=True,
-            check=False,
+            "ecosystem-check failed.",
         )
-        output = (proc.stdout or proc.stderr or "").strip()
-        if proc.returncode != 0 or "NEEDS A LOOK" in output:
-            return 1, output or "ecosystem-check failed."
-        return 0, output
 
     return (
         1,
@@ -736,6 +730,7 @@ def main(argv: list[str] | None = None) -> int:
     sched_cmd.add_argument("--tz", default=None, help="Override IANA timezone for sidecar CRON_TZ.")
     sched_cmd.add_argument("--install", action="store_true", help="Write rendered files to target user directory (never auto-enables).")
     sched_cmd.add_argument("--config-dir", default=None, help="Override Antigravity config dir (~/.gemini/config).")
+    sched_cmd.add_argument("--registry", default=None, help="Override projects.json registry path.")
     sched_cmd.add_argument("--dry-run", action="store_true", help="Print rendered files without writing.")
 
     args = parser.parse_args(argv)
@@ -773,6 +768,7 @@ def main(argv: list[str] | None = None) -> int:
                 tz_name=args.tz,
                 install=args.install,
                 config_dir=args.config_dir,
+                registry_path=args.registry,
                 dry_run=args.dry_run,
             )
             print(json.dumps(sched_res, indent=2))

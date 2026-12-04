@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from typing import Any, Callable
 import urllib.error
@@ -175,6 +176,26 @@ def _disambiguate_title_slug(
     return candidate
 
 
+def _gh_binary_candidates() -> list[str]:
+    """Return executable `gh` candidates across PATH and standard install locations."""
+    candidates: list[str] = []
+    seen: set[str] = set()
+    on_path = shutil.which("gh")
+    if on_path:
+        candidates.append(on_path)
+        seen.add(on_path)
+    fallbacks = ["/usr/bin/gh", "/usr/local/bin/gh", "/opt/homebrew/bin/gh"]
+    if os.name == "nt":
+        fallbacks.append(r"C:\Program Files\GitHub CLI\gh.exe")
+    for cand in fallbacks:
+        if cand in seen:
+            continue
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            candidates.append(cand)
+            seen.add(cand)
+    return candidates
+
+
 def _resolve_github_token(explicit: str | None) -> str:
     if explicit and explicit.strip():
         return explicit.strip()
@@ -182,17 +203,19 @@ def _resolve_github_token(explicit: str | None) -> str:
         val = os.environ.get(env_key, "").strip()
         if val:
             return val
-    try:
-        proc = subprocess.run(
-            ["gh", "auth", "token"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if proc.returncode == 0 and proc.stdout.strip():
-            return proc.stdout.strip()
-    except OSError:
-        pass
+    for gh_bin in _gh_binary_candidates():
+        try:
+            proc = subprocess.run(
+                [gh_bin, "auth", "token"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return proc.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            continue
     raise LintError(
         "GitHub authentication required for 1A-github: run 'gh auth login' or set GITHUB_TOKEN / GH_TOKEN."
     )

@@ -1,6 +1,6 @@
 [project]
 name = "ecosystem-hub-mcp"
-version = "0.2.0"
+version = "0.2.1"
 description = "Scoped StreamableHTTP MCP server for Markdown & Obsidian _Handoff notes with vault hygiene linting."
 requires-python = ">=3.12,<3.14"
 dependencies = [
