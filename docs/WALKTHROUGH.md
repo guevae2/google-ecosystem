@@ -204,13 +204,17 @@ To let Antigravity list, create, and add markdown or URL sources directly into `
 ### B. Optional: Colab Hosted MCP (`https://colaboratory.googleapis.com/mcp`)
 Google's hosted Colab MCP exposes `10` runtime/session tools (`list_runtime_specs`, `list_runtimes`, `create_runtime`, `create_session`, `execute_code`, etc.). Because `notebook-mcp-proxy` already supports custom endpoints and OAuth scopes, you can reuse the exact same `stdio` proxy:
 
-1. Refresh local ADC with the `colaboratory` scope **alongside** your existing `notebook` scope (so `gemini-notebook` stays authorized; pass `--client-id-file` with your GCP Desktop OAuth JSON):
+1. Enable `colaboratory.googleapis.com` on your GCP project (if `gcloud services enable` fails in your region/project, enable it in Cloud Console under `APIs & Services -> Library -> colaboratory.googleapis.com`):
+   ```bash
+   gcloud services enable colaboratory.googleapis.com --project="$PROJECT_ID"
+   ```
+2. Refresh local ADC with the `colaboratory` scope **alongside** your existing `notebook` scope (so `gemini-notebook` stays authorized; pass `--client-id-file` with your GCP Desktop OAuth JSON):
    ```bash
    gcloud auth application-default login \
      --client-id-file="$HOME/.config/gcloud/notebook-desktop-client.json" \
      --scopes="https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/notebook,https://www.googleapis.com/auth/colaboratory"
    ```
-2. Add a `"google-colab"` entry to `~/.gemini/config/mcp_config.json` (use Antigravity **Settings Search** → `MCP` to reload):
+3. Add a `"google-colab"` entry to `~/.gemini/config/mcp_config.json` (use Antigravity **Settings Search** → `MCP` to reload):
    ```json
    "google-colab": {
      "command": "uv",
@@ -252,6 +256,7 @@ Drop `--dry-run` when you're ready to move files, and schedule it weekly with `/
 | :--- | :--- | :--- |
 | `This app is blocked` during `gcloud auth application-default login` | Google blocks `auth/notebook` on the default `gcloud` CLI client | Pass `--client-id-file` with your own GCP Desktop OAuth JSON. |
 | `403 Request had insufficient authentication scopes` on `google-colab` MCP | Current ADC token lacks `https://www.googleapis.com/auth/colaboratory` | Re-run `gcloud auth application-default login` including both `auth/notebook` and `auth/colaboratory` in `--scopes`, and set `NOTEBOOK_ADC_SCOPES` on the `google-colab` entry. |
+| `Colab API has not been used in project ... or it is disabled` | `colaboratory.googleapis.com` is not enabled on `NOTEBOOK_GCP_PROJECT` | Run `gcloud services enable colaboratory.googleapis.com --project="$PROJECT_ID"` (or enable `colaboratory.googleapis.com` in Cloud Console APIs & Services) and retry after propagation. |
 | Login fails with `(missing_code)` / *"This site can't be reached"* | A local health-check script curled `localhost:8085-8184` before browser consent finished | Skip `google-cloud-sdk` processes in your port sweeper, pause it briefly, or use `--no-browser`. |
 | Cloud Run returns `404` HTML on `/healthz` | Cloud Run's Google Front End intercepts `/healthz` | Check `GET /health` instead. |
 | OAuth login succeeds, `/mcp` returns `403` | Signed in with a different email than `ALLOWED_EMAIL` | Sign in with the exact `ALLOWED_EMAIL` account. |

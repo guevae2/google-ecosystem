@@ -1572,7 +1572,8 @@ uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --python 3.12 hand
   --github-repo &lt;you&gt;/agy-handoff-hub \
   --file /tmp/run_card.json
 
-# 2) Optional: authorize ADC with BOTH notebook + colaboratory scopes and reuse notebook-mcp-proxy:
+# 2) Optional: enable colaboratory API + authorize ADC with BOTH notebook &amp; colaboratory scopes:
+gcloud services enable colaboratory.googleapis.com --project="$PROJECT_ID"
 gcloud auth application-default login \
   --client-id-file="$HOME/.config/gcloud/notebook-desktop-client.json" \
   --scopes="https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/notebook,https://www.googleapis.com/auth/colaboratory"</pre>
