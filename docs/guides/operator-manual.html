@@ -906,8 +906,8 @@
             </div>
             <ul class="trust-list">
               <li>Checks whether <code>google-ecosystem</code> skills and environments are installed locally (and runs <code>scripts/install.py</code> once if needed).</li>
-              <li>Scans your whole Obsidian vault for duplicate filenames, creates <code>.ecosystem.json</code>, and scaffolds your tagged project folder.</li>
-              <li>Runs <code>ecosystem-check</code> at the end to confirm links and safety rules pass.</li>
+              <li>Scans your Obsidian vault (or sets up <code>--no-obsidian</code> plain <code>&lt;repo&gt;/.handoff/</code>), creates <code>.ecosystem.json</code>, and wires optional <code>hub-watcher</code> auto-pull.</li>
+              <li>Runs <code>ecosystem-check</code> (or <code>--plain-folder</code>) at the end to confirm links and safety rules pass.</li>
             </ul>
           </div>
 
@@ -917,9 +917,9 @@
               <span>Nothing guessed silently</span>
             </div>
             <ul class="trust-list">
-              <li>Your project name and short 2–5 letter tag (for example, <code>EX</code>).</li>
-              <li>Your local Obsidian Vault folder path.</li>
-              <li>Whether you want <strong>GitHub (<code>1A-github</code>)</strong>, <strong>Hugging Face (<code>1A-hf</code>)</strong>, <strong>Cloud Run (<code>1A-cloudrun</code>)</strong>, or the <strong>$0 Google Drive (<code>1B</code>)</strong> bridge (plus optional <code>--hub-repo</code> and Gemini Notebook ID).</li>
+              <li>Your project name, short tag (or auto-derived under <code>--no-obsidian</code>), and Obsidian Vault path vs. plain <code>.handoff/</code>.</li>
+              <li>Bridge choice: <strong>GitHub (<code>1A-github</code>)</strong>, <strong>HF (<code>1A-hf</code>)</strong>, <strong>Cloud Run (<code>1A-cloudrun</code>)</strong>, or <strong>$0 Drive (<code>1B</code>)</strong> + optional Notebook ID.</li>
+              <li>Whether to set up <strong>$0 Auto-Handoff</strong> (<code>Mode 1</code> quiet pull or <code>Mode 2</code> read-only review wake) and Hub push CI (<code>hub-inbox-lint.yml</code>).</li>
             </ul>
           </div>
 
@@ -929,7 +929,7 @@
               <span>Strict guardrails</span>
             </div>
             <ul class="trust-list">
-              <li>Never deletes Obsidian notes (uses non-destructive <code>old/</code> archiving only).</li>
+              <li>Never deletes notes (non-destructive <code>old/</code> archiving only) or flips <code>config.json</code> to auto-enable sidecars (you toggle in <code>sidecar://dashboard</code>).</li>
               <li>Never writes secrets, API keys, or banned AI model words into notes or Git.</li>
               <li>Never deploys Google Cloud resources without showing you a <code>--dry-run</code> first.</li>
             </ul>
@@ -959,17 +959,19 @@
             <summary>Inspect full instructions before copying (100% transparent)</summary>
             <div class="code-wrap">
               <button class="copy-btn" type="button" aria-label="Copy inspected Track A prompt">Copy</button>
-              <pre id="prompt-track-new">Set up this brand-new repository with Google AI Ecosystem v2 step by step, asking me before making changes or deploying cloud resources:
+              <pre id="prompt-track-new">Set up this brand-new repository with Google AI Ecosystem v1.2.1 step by step, asking me before making changes or deploying cloud resources:
 
 1. Check if `~/.gemini/config/skills/ecosystem-loop` exists and find my local `google-ecosystem` clone. If missing, ask me for the clone folder (or ask before cloning `https://github.com/guevae2/google-ecosystem.git`) and guide me to run `python3 &lt;ecosystem-repo&gt;/scripts/install.py`.
 2. Ask me to confirm:
-   - Project Name (human title) and unique 2-5 uppercase letter `&lt;TAG&gt;`
-   - Local Obsidian Vault (or plain Markdown folder) root path
-   - Handoff bridge choice: `1A-github` (private GitHub hub repo `&lt;you&gt;/agy-handoff-hub`), `1A-hf` (private HF Dataset hub), `1A-cloudrun`, or `1B` ($0 Drive `AGY-Handoff` global fallback)
-   - Optional Hub Repo (`--hub-repo &lt;you&gt;/agy-handoff-hub`) and Gemini Notebook URL or ID
-3. Run `uv --directory &lt;ecosystem-repo&gt;/ecosystem-init run --python 3.12 ecosystem-init --repo "&lt;OPEN_WORKSPACE&gt;" --project "&lt;PROJECT&gt;" --tag "&lt;TAG&gt;" --vault "&lt;VAULT&gt;" --handoff-mode &lt;1A-github|1A-hf|1A-cloudrun|1B&gt; [--hub-repo "&lt;OWNER/REPO&gt;"]` (after confirming inputs) and verify zero vault collisions.
-4. Run `ecosystem-check` to confirm `OK`, then tell me the 2 quick browser clicks in Chrome to connect `web-skills/ecosystem-planner/SKILL.md`.
-5. Guardrails: if I later choose Cloud Run (`scripts/deploy-hub.sh`), show `--dry-run` first; never delete vault files; never put secrets or banned AI model words in Obsidian prose.</pre>
+   - Project Name (human title) and unique 2-5 uppercase letter `&lt;TAG&gt;` (optional with `--no-obsidian` — auto-derived if omitted)
+   - Local Obsidian Vault root path OR `--no-obsidian` (uses plain `&lt;repo&gt;/.handoff/`, or read Hub directly with `handoff-sync read-inbox`)
+   - Handoff bridge choice: `1A-github` (private Hub `&lt;you&gt;/agy-handoff-hub`), `1A-hf`, `1A-cloudrun`, or `1B` ($0 Drive `AGY-Handoff`) + optional Hub repo / Gemini Notebook URL or ID
+   - Optional $0 Auto-Handoff (`Mode 1` quiet 5-min pull or `Mode 2` read-only review wake via `hub-watcher`) and read-only Hub push CI (`docs/templates/hub-inbox-lint.yml`)
+3. After my confirmation, run:
+   - Obsidian: `uv --directory &lt;ecosystem-repo&gt;/ecosystem-init run --frozen --python 3.12 ecosystem-init --repo "&lt;OPEN_WORKSPACE&gt;" --project "&lt;PROJECT&gt;" --tag "&lt;TAG&gt;" --vault "&lt;VAULT&gt;" --handoff-mode &lt;MODE&gt; [--hub-repo "&lt;OWNER/REPO&gt;"]`
+   - No Obsidian: `uv --directory &lt;ecosystem-repo&gt;/ecosystem-init run --frozen --python 3.12 ecosystem-init --no-obsidian --project "&lt;PROJECT&gt;" [--tag "&lt;TAG&gt;"] --repo "&lt;OPEN_WORKSPACE&gt;" --handoff-mode &lt;MODE&gt; [--hub-repo "&lt;OWNER/REPO&gt;"]`
+4. Run `ecosystem-check` (or `ecosystem-check --plain-folder` for `--no-obsidian`) to confirm `OK`. If I want Auto-Handoff, run `handoff-sync render-schedule --target antigravity-sidecar --wake &lt;none|review&gt; --install` (writing only `sidecar.json` with read-only `read_file` grants), point me to `sidecar://dashboard` to enable **Ecosystem Hub Auto-Handoff**, and remind me of the 2 clicks in Chrome for `web-skills/ecosystem-planner/SKILL.md`.
+5. Guardrails: never edit `config.json` to enable sidecars; show `--dry-run` before Cloud Run (`scripts/deploy-hub.sh`); never delete notes; never write secrets or banned AI model words into prose.</pre>
             </div>
           </details>
         </div>
@@ -1015,22 +1017,23 @@ python3 ~/tools/google-ecosystem/scripts/install.py</pre>
             </div>
             <div class="code-wrap">
               <button class="copy-btn" type="button" aria-label="Copy Track A ecosystem-init command">Copy</button>
-              <pre>uv --directory ~/tools/google-ecosystem/ecosystem-init run --python 3.12 ecosystem-init \
+              <pre>uv --directory ~/tools/google-ecosystem/ecosystem-init run --frozen --python 3.12 ecosystem-init \
   --repo ~/projects/example-app \
   --project "Example App" \
   --tag EX \
   --vault ~/Documents/"Obsidian Vault" \
   --handoff-mode 1A-github \
-  --hub-repo &lt;you&gt;/agy-handoff-hub</pre>
+  --hub-repo &lt;you&gt;/agy-handoff-hub
+# No Obsidian? Swap --vault/--vault-folder for --no-obsidian (uses &lt;repo&gt;/.handoff/).</pre>
             </div>
             <div class="code-wrap">
               <button class="copy-btn" type="button" aria-label="Copy Track A pull command">Copy</button>
               <pre># Pull approved plans (with -YYYYMMDD-HHMM suffix) into Obsidian _Handoff/:
-uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --python 3.12 handoff-sync pull \
+uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --frozen --python 3.12 handoff-sync pull \
   --github-repo &lt;you&gt;/agy-handoff-hub \
   --dest ~/Documents/"Obsidian Vault"/_Handoff \
   --doc-check
-# (Or swap --github-repo for --hf-repo &lt;you&gt;/agy-handoff-hub or --bucket agy-handoff-&lt;gcp-project-id&gt; --include-inbox)</pre>
+# Or read directly with 0 local files: handoff-sync read-inbox --github-repo &lt;you&gt;/agy-handoff-hub --project example-app --latest</pre>
             </div>
             <div class="code-wrap">
               <button class="copy-btn" type="button" aria-label="Copy Track A deploy-hub command">Copy</button>
@@ -1066,9 +1069,9 @@ OAUTH_CLIENT_SECRET_FILE=~/secret.txt \
               <span>How Antigravity helps</span>
             </div>
             <ul class="trust-list">
-              <li>Checks installed skills (or helps run <code>scripts/install.py</code> once) and reads <code>projects.json</code> safely.</li>
-              <li>Registers your live repo + existing Obsidian folder externally via <code>ecosystem-init --register-only</code> (including optional <code>--alias</code> names).</li>
-              <li>Drafts a concise 1-page Snapshot (<code>&lt;= 16 KiB</code>) for your review before publishing to the Hub or Notebook.</li>
+              <li>Checks installed skills (or helps run <code>scripts/install.py</code> once) and reads <code>projects.json</code> cleanly.</li>
+              <li>Registers your live repo + existing Obsidian folder (or <code>--no-obsidian</code> plain <code>.handoff/</code>) via <code>ecosystem-init --register-only</code>.</li>
+              <li>Drafts a concise 1-page Snapshot (<code>&lt;= 16 KiB</code>) for your review and refreshes <code>hub-watcher</code> read-only grants if used.</li>
             </ul>
           </div>
 
@@ -1078,9 +1081,9 @@ OAUTH_CLIENT_SECRET_FILE=~/secret.txt \
               <span>You approve every detail</span>
             </div>
             <ul class="trust-list">
-              <li>Your canonical project name (and any alternative repo/folder nicknames as <code>--alias</code>).</li>
-              <li>A unique 2–5 letter tag and the exact name of your existing Obsidian project folder.</li>
-              <li>Optional Gemini Notebook ID and final review of the Snapshot text before pushing.</li>
+              <li>Canonical project name, aliases, unique tag, and Obsidian folder vs. <code>--no-obsidian</code>.</li>
+              <li>Optional Gemini Notebook ID and final review of Snapshot text before pushing.</li>
+              <li>Whether to install/refresh <code>hub-watcher</code> read-only <code>read_file(...)</code> permissions for this repo.</li>
             </ul>
           </div>
 
@@ -1090,9 +1093,9 @@ OAUTH_CLIENT_SECRET_FILE=~/secret.txt \
               <span>100% non-invasive</span>
             </div>
             <ul class="trust-list">
-              <li>Creates <strong>0</strong> <code>.ecosystem.json</code> or new files inside your live repository.</li>
-              <li>Modifies <strong>0</strong> existing Obsidian <code>Master</code>, <code>Start here</code>, or <code>Diary</code> notes.</li>
-              <li>Deletes <strong>0</strong> files anywhere; future pulled plans go strictly into <code>_Handoff/</code>.</li>
+              <li>Creates <strong>0</strong> <code>.ecosystem.json</code> or new files inside your live repository (unless you choose plain <code>.handoff/</code>).</li>
+              <li>Modifies <strong>0</strong> existing Obsidian <code>Master</code>/<code>Diary</code> notes and never flips <code>config.json</code> sidecar toggles.</li>
+              <li>Deletes <strong>0</strong> files anywhere; future pulled plans go strictly into <code>_Handoff/</code> or <code>.handoff/</code>.</li>
             </ul>
           </div>
         </div>
@@ -1120,19 +1123,19 @@ OAUTH_CLIENT_SECRET_FILE=~/secret.txt \
             <summary>Inspect full instructions before copying (100% transparent)</summary>
             <div class="code-wrap">
               <button class="copy-btn" type="button" aria-label="Copy inspected Track B prompt">Copy</button>
-              <pre id="prompt-track-existing">Connect this active repository to Google AI Ecosystem v2 in strict ZERO-TOUCH mode (do NOT create `.ecosystem.json` or modify any code file or existing Master/Diary/Start here Obsidian note):
+              <pre id="prompt-track-existing">Connect this active repository to Google AI Ecosystem v1.2.1 in strict ZERO-TOUCH mode (do NOT create `.ecosystem.json` or modify any code file or existing Master/Diary/Start here Obsidian note):
 
 1. Check if `~/.gemini/config/skills/ecosystem-loop` is installed and locate my local `google-ecosystem` clone; if missing, ask before cloning `https://github.com/guevae2/google-ecosystem.git` and help me run `python3 &lt;ecosystem-repo&gt;/scripts/install.py`.
 2. Read `~/.config/google-ecosystem/projects.json` first (prefer any canonical entry without `alias_of`). If this repo is not registered yet, ask me to confirm:
    - Canonical Project Name and optional short `--alias` names
-   - Unique 2-5 uppercase letter `&lt;TAG&gt;`
-   - Local Obsidian Vault (or plain Markdown folder) root path and existing `--vault-folder` name
+   - Unique 2-5 uppercase letter `&lt;TAG&gt;` (auto-derived if omitted under `--no-obsidian`)
+   - Obsidian Vault root path + existing `--vault-folder` name, OR `--no-obsidian` (uses plain `&lt;repo&gt;/.handoff/`, or direct Hub reads via `handoff-sync read-inbox`)
    - Handoff mode (`1A-github`, `1A-hf`, `1A-cloudrun`, or `1B` Drive) + optional `--hub-repo &lt;you&gt;/agy-handoff-hub` + optional `--notebook-id`
-3. After my confirmation, run:
-   `uv --directory &lt;ecosystem-repo&gt;/ecosystem-init run --python 3.12 ecosystem-init --register-only --repo "&lt;OPEN_WORKSPACE&gt;" --project "&lt;PROJECT&gt;" [--alias "&lt;ALT&gt;"] --tag "&lt;TAG&gt;" --vault "&lt;VAULT&gt;" --vault-folder "&lt;FOLDER&gt;" --handoff-mode &lt;MODE&gt; [--hub-repo "&lt;OWNER/REPO&gt;"] [--notebook-id "&lt;ID&gt;"]`
-   Confirm `git status` shows 0 files added/changed in my repo and 0 existing Obsidian notes touched.
+3. After my confirmation, run `--register-only`:
+   - Obsidian: `uv --directory &lt;ecosystem-repo&gt;/ecosystem-init run --frozen --python 3.12 ecosystem-init --register-only --repo "&lt;OPEN_WORKSPACE&gt;" --project "&lt;PROJECT&gt;" [--alias "&lt;ALT&gt;"] --tag "&lt;TAG&gt;" --vault "&lt;VAULT&gt;" --vault-folder "&lt;FOLDER&gt;" --handoff-mode &lt;MODE&gt; [--hub-repo "&lt;OWNER/REPO&gt;"] [--notebook-id "&lt;ID&gt;"]`
+   - No Obsidian: swap `--vault`/`--vault-folder` for `--no-obsidian` (and keep `git status` clean).
 4. Draft a clean 1-page read-only Snapshot (&lt;= 16 KiB, zero secrets, zero banned AI model words in prose), show it to me for approval, then publish via `handoff-sync push-snapshot` (updates `projects/INDEX.md` + `projects/&lt;slug&gt;/snapshot.md` on GitHub/HF hubs).
-5. Remind me of the 2 quick clicks in Chrome so `@GitHub MCP Server`, `@Hugging Face`, or Cloud Run can read live status and save `-YYYYMMDD-HHMM.md` plans cleanly.</pre>
+5. Ask if I use Auto-Handoff (`hub-watcher`): if yes, run `uv --directory &lt;ecosystem-repo&gt;/ecosystem-hub-mcp run --frozen --python 3.12 handoff-sync render-schedule --target antigravity-sidecar --wake &lt;none|review&gt; --install` (without editing `config.json`) so this repo gets its read-only `read_file(...)` grant, point me to `sidecar://dashboard` (**Ecosystem Hub Auto-Handoff**), and remind me of the 2 quick clicks in Chrome.</pre>
             </div>
           </details>
         </div>
@@ -1171,7 +1174,7 @@ OAUTH_CLIENT_SECRET_FILE=~/secret.txt \
             </p>
             <div class="code-wrap">
               <button class="copy-btn" type="button" aria-label="Copy Track B register-only command">Copy</button>
-              <pre>uv --directory ~/tools/google-ecosystem/ecosystem-init run --python 3.12 ecosystem-init \
+              <pre>uv --directory ~/tools/google-ecosystem/ecosystem-init run --frozen --python 3.12 ecosystem-init \
   --register-only \
   --repo ~/projects/live-repo \
   --project "Live Project (Folder Name)" \
@@ -1182,11 +1185,12 @@ OAUTH_CLIENT_SECRET_FILE=~/secret.txt \
   --vault-folder "Existing Obsidian Folder" \
   --handoff-mode 1A-github \
   --hub-repo &lt;you&gt;/agy-handoff-hub \
-  --notebook-id "&lt;OPTIONAL_NOTEBOOK_ID&gt;"</pre>
+  --notebook-id "&lt;OPTIONAL_NOTEBOOK_ID&gt;"
+# No Obsidian? Swap --vault/--vault-folder for --no-obsidian.</pre>
             </div>
             <div class="code-wrap">
               <button class="copy-btn" type="button" aria-label="Copy Track B push-snapshot command">Copy</button>
-              <pre>uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --python 3.12 handoff-sync push-snapshot \
+              <pre>uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --frozen --python 3.12 handoff-sync push-snapshot \
   --github-repo &lt;you&gt;/agy-handoff-hub \
   --project "Live Project (Folder Name)" \
   --tag LP \
@@ -1328,7 +1332,7 @@ Read ~/.config/google-ecosystem/projects.json for my active repo (pick the canon
       <div id="panel-uc-feature" class="uc-panel surface-card" role="tabpanel" aria-labelledby="tab-uc-feature">
         <div class="flex-row" style="margin-bottom: 12px;">
           <h3 style="margin: 0; font-size: 18px;">UC-1 · Feature Plan via <code>@GitHub</code>, <code>@Hugging Face</code>, or <code>@CloudRun</code></h3>
-          <span class="pill soft-teal">1. Paste in Gemini Web App → 2. Say <code>run handoff-sync</code> in Antigravity</span>
+          <span class="pill soft-teal">1. Paste in Gemini Web App → 2. Auto-Handoff pulls (or say <code>run handoff-sync</code>)</span>
         </div>
 
         <div class="mini-trust">
@@ -1336,7 +1340,7 @@ Read ~/.config/google-ecosystem/projects.json for my active repo (pick the canon
             <div class="trust-title"><span class="pill soft-teal">Does</span><span>Grounded web planning</span></div>
             <ul class="trust-list">
               <li>Reads <code>projects/INDEX.md</code> + <code>projects/&lt;slug&gt;/snapshot.md</code> &amp; <code>runs/</code> (or Cloud Run <code>read_project_context</code>).</li>
-              <li>Writes approved <code>-YYYYMMDD-HHMM.md</code> plans into <code>inbox/</code> so Antigravity auto-tags cleanly into <code>_Handoff/</code>.</li>
+              <li>Writes <code>-YYYYMMDD-HHMM.md</code> to <code>inbox/</code> (optional Hub push CI checks in ~10s) and lands cleanly in <code>_Handoff/</code> or <code>&lt;repo&gt;/.handoff/</code>.</li>
             </ul>
           </div>
           <div class="trust-card trust-ask">
@@ -1359,7 +1363,7 @@ Read ~/.config/google-ecosystem/projects.json for my active repo (pick the canon
             <div style="flex: 1 1 360px;">
               <div style="font-size: 15px; font-weight: 700; margin-bottom: 3px;">Step 1: Paste in Gemini Web App (with Notebook attached)</div>
               <div class="muted" style="font-size: 13px;">
-                Type <code>@</code> to select <strong>GitHub MCP Server</strong>, <strong>Hugging Face</strong>, or Cloud Run Hub, replace bracketed names, then send. After approving, tell Antigravity: <code>run handoff-sync</code>.
+                Type <code>@</code> to select <strong>GitHub MCP Server</strong>, <strong>Hugging Face</strong>, or Cloud Run Hub, replace bracketed names, then send. After you approve, enabled <code>hub-watcher</code> pulls &amp; opens 1 read-only review chat automatically (~5 min), or say <code>run handoff-sync</code> / <code>read-inbox</code> anytime.
               </div>
             </div>
             <button class="btn-primary" type="button" data-copy-target="prompt-uc-feature" aria-label="Copy UC-1 Feature Plan prompt">
@@ -1379,11 +1383,11 @@ Read ~/.config/google-ecosystem/projects.json for my active repo (pick the canon
           <summary>Advanced: Manual pull command after web approval</summary>
           <div class="code-wrap">
             <button class="copy-btn" type="button" aria-label="Copy UC-1 pull CLI">Copy</button>
-            <pre>uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --python 3.12 handoff-sync pull \
+            <pre>uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --frozen --python 3.12 handoff-sync pull \
   --github-repo &lt;you&gt;/agy-handoff-hub \
   --dest ~/Documents/"Obsidian Vault"/_Handoff \
   --doc-check
-# Or use --hf-repo &lt;you&gt;/agy-handoff-hub | --bucket agy-handoff-&lt;gcp-project-id&gt; --include-inbox</pre>
+# Direct read with 0 local files: handoff-sync read-inbox --github-repo &lt;you&gt;/agy-handoff-hub --project &lt;project-slug&gt; --latest</pre>
           </div>
         </details>
       </div>
