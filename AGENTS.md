@@ -37,7 +37,7 @@ google-ecosystem/
 - **Standalone packages:** Each directory (`ecosystem-hub-mcp`, `notebook-mcp-proxy`, `ecosystem-init`) is its own `uv` workspace with its own `uv.lock` and tests.
 
 ### `ecosystem-hub-mcp` Security & Cloud Run Invariants
-- **Strict 9-tool surface (4 v1 + 5 v2 Hub):** `create_server()` must expose ONLY `list_handoff_notes`, `read_handoff_note`, `save_handoff_note`, `archive_handoff_note`, `list_projects`, `read_project_context`, `save_project_plan`, `read_project_plan`, and `archive_project_plan` — zero delete tools, zero shell tools, read-only `_Snapshots/` and `_Runs/` on MCP, and strictly scoped to `_Handoff/`, `_Inbox/`, `_Snapshots/`, and `_Runs/`.
+- **Strict 9-tool surface (4 v1 + 5 v2 Hub):** `create_server()` must expose ONLY `list_handoff_notes`, `read_handoff_note`, `save_handoff_note`, `archive_handoff_note`, `list_projects`, `read_project_context`, `save_project_plan`, `read_project_plan`, and `archive_project_plan` — zero delete tools, zero shell tools, read-only `_Snapshots/` and `_Runs/` on MCP, and strictly scoped to `_Handoff/`, `_Inbox/`, `_Snapshots/`, and `_Runs/`. All `v1.2.0` Auto-Handoff additions (`auto-pull`, `render-schedule`, `list-inbox`, `read-inbox`, `lint-hub`) stay strictly on the `handoff-sync` CLI.
 - **`/health` + `/healthz`:** Always keep `GET /health`! Google Cloud Run's Front End (GFE) intercepts `/healthz` and returns a 404 before requests hit the container.
 - **Stateless HTTP + GCS DCR persistence:** Cloud Run uses `stateless_http=True`, `proxy_headers=True`, `GCSKeyValueStore` under `_oauth/`, and `JWT_SIGNING_KEY` from Secret Manager so cold starts do not invalidate OAuth clients.
 - **Fail-closed Google OAuth lock:** `AuthConfig.from_env()` fails closed if required OAuth vars are missing; `build_google_auth()` must include `"https://www.googleapis.com/auth/userinfo.email"` in `required_scopes` (FastMCP defaults to `["openid"]`, omitting email claims); both `AllowedEmailMiddleware` (`403`) and `check_allowed_email` enforce `ALLOWED_EMAIL`.
@@ -65,10 +65,10 @@ google-ecosystem/
 Run all checks cleanly before committing any change:
 
 ```bash
-# 1. All 3 unit & integration test suites (expect 79 + 13 + 28 = 120 passed)
-uv --directory ecosystem-hub-mcp run --python 3.12 pytest -v
-uv --directory notebook-mcp-proxy run --python 3.12 pytest -v
-uv --directory ecosystem-init run --python 3.12 pytest -v
+# 1. All 3 unit & integration test suites (expect 104 + 14 + 43 = 161 passed)
+uv --directory ecosystem-hub-mcp run --frozen --python 3.12 pytest -v
+uv --directory notebook-mcp-proxy run --frozen --python 3.12 pytest -v
+uv --directory ecosystem-init run --frozen --python 3.12 pytest -v
 
 # 2. Notebook proxy Antigravity credential isolation check (expect 0 matches)
 rg -n "antigravity|oauth_creds" notebook-mcp-proxy/src/

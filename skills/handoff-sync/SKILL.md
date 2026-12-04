@@ -8,13 +8,14 @@ description: Pull, auto-tag, lint, archive, publish snapshots (with projects/IND
 Use this skill whenever the user asks to pull, sync, publish a snapshot, log a Colab Run Card, detour to research mid-build, or refresh research notebooks.
 
 ## Rules (Never Violate)
-1. **Scope isolation:** Only write synced plans into `<OBSIDIAN_VAULT>/_Handoff/`. Never touch `.obsidian/` or unrelated project folders when syncing handoffs.
-2. **Unique `<TAG> ` local filename prefix + datetime suffix:** Every note landed in `<OBSIDIAN_VAULT>/_Handoff/` MUST match `^[A-Z]{2,5} [A-Za-z0-9][A-Za-z0-9 _.-]*\.md$` (e.g., `EX plan - auth-fix-20261203-2045.md`). Keep the `-YYYYMMDD-HHMM` suffix from `inbox/` so the latest plan is obvious. Remote plans are auto-tagged locally on landing via `~/.config/google-ecosystem/projects.json`.
-3. **Fail closed on unmatched projects:** If a remote `projects/<slug>/inbox/`, `_Inbox/`, or Drive plain-name plan has no matching valid folder in `projects.json`, NEVER invent a tag. Report the unmatched plan and guide the user through `ecosystem-init --from-inbox`.
-4. **Max size:** Reject plans `> 200 KiB` (`204,800` bytes) and reject 1-page Snapshots or Colab Run Cards `> 16 KiB` (`16,384` bytes).
-5. **Zero secrets:** Reject any API keys, bearer tokens, private key blocks, or `.env` secret assignments before writing.
-6. **Zero AI vendor/model names in vault prose:** Strip or replace model/vendor names (`gemini`, `claude`, `gpt-*`, `qwen*`, `deepseek`, `llama*`, etc.) outside markdown link URLs with role names (`"the planner"`, `"the builder"`, `"the checker"`).
-7. **Never delete:** Move prior local copies to `<OBSIDIAN_VAULT>/_Handoff/old/` and archive consumed remote plans to `inbox/old/` or `_Inbox/old/` (timestamped on collision).
+1. **Scope isolation:** Only write synced plans into `<OBSIDIAN_VAULT>/_Handoff/` (or the project's registered `<handoff_dir>` such as `<repo>/.handoff/` when `--no-obsidian` is used). Never touch `.obsidian/` or unrelated project folders when syncing handoffs.
+2. **Unique `<TAG> ` local filename prefix + datetime suffix:** Every note landed locally MUST match `^[A-Z]{2,5} [A-Za-z0-9][A-Za-z0-9 _.-]*\.md$` (e.g., `EX plan - auth-fix-20261203-2045.md`). Keep the `-YYYYMMDD-HHMM` suffix from `inbox/` so the latest plan is obvious. Remote plans are auto-tagged locally on landing via `~/.config/google-ecosystem/projects.json`.
+3. **Consumer coexistence (`inbox/` routing):** Leave `handler: bcb`, `target_bot:` (unless `handler: antigravity`), `handler: manual`, and `bot_execution_id` loop-guard items untouched in Hub `inbox/` (`skipped_delegated`).
+4. **Fail closed on unmatched projects:** If a remote `projects/<slug>/inbox/`, `_Inbox/`, or Drive plain-name plan has no matching valid folder in `projects.json`, NEVER invent a tag. Report the unmatched plan and guide the user through `ecosystem-init --from-inbox`.
+5. **Max size:** Reject plans `> 200 KiB` (`204,800` bytes) and reject 1-page Snapshots or Colab Run Cards `> 16 KiB` (`16,384` bytes).
+6. **Zero secrets:** Reject any API keys, bearer tokens, private key blocks, or `.env` secret assignments before writing.
+7. **Zero AI vendor/model names in vault prose:** Strip or replace model/vendor names (`gemini`, `claude`, `gpt-*`, `qwen*`, `deepseek`, `llama*`, etc.) outside markdown link URLs with role names (`"the planner"`, `"the builder"`, `"the checker"`).
+8. **Never delete:** Move prior local copies to `old/` and archive consumed remote plans to `inbox/old/` or `_Inbox/old/` (timestamped on collision).
 
 ---
 
@@ -97,3 +98,22 @@ uv --directory <PATH_TO_ECOSYSTEM_REPO>/ecosystem-hub-mcp run --python 3.12 hand
    - Stop calling builder tools (`0` builder quota used while waiting). Tell the user to open `notebook.google.com` (or attach the notebook in the web chat) and either paste back a short takeaway or save a new `-YYYYMMDD-HHMM.md` plan to pull via `handoff-sync pull`.
 2. **Post-build Notebook refresh:**
    - Call `list_sources` on the project's `notebook_id` and check `displayName` case-insensitively before calling `create_source` so repeated builds do not pile up duplicate source entries.
+
+---
+
+## Auto-Handoff (`v1.2.0`, `$0` Zero-Token Polling & Direct Hub Reads)
+- **Read-only direct Hub inspection (no Obsidian required):**
+  ```bash
+  uv --directory <PATH_TO_ECOSYSTEM_REPO>/ecosystem-hub-mcp run --python 3.12 handoff-sync list-inbox --github-repo "<owner>/agy-handoff-hub"
+  uv --directory <PATH_TO_ECOSYSTEM_REPO>/ecosystem-hub-mcp run --python 3.12 handoff-sync read-inbox --github-repo "<owner>/agy-handoff-hub" --project "<slug>" --latest
+  ```
+- **Mode 1 (`--wake none`, default) vs. Mode 2 (`--wake review`, opt-in):**
+  ```bash
+  uv --directory <PATH_TO_ECOSYSTEM_REPO>/ecosystem-hub-mcp run --python 3.12 handoff-sync auto-pull --wake none --dry-run
+  uv --directory <PATH_TO_ECOSYSTEM_REPO>/ecosystem-hub-mcp run --python 3.12 handoff-sync render-schedule --target antigravity-sidecar --wake none
+  ```
+  - Idle `ETag 304` ticks spend `0` AI tokens and `0` GitHub rate-limit points; Mode 2 consolidates new approved plans into `1` review-first `agentapi new-conversation` per project.
+- **Read-only Hub CI linter:**
+  ```bash
+  uv --directory <PATH_TO_ECOSYSTEM_REPO>/ecosystem-hub-mcp run --python 3.12 handoff-sync lint-hub --hub-root .
+  ```

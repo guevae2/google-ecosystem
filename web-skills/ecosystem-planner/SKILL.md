@@ -32,7 +32,7 @@ Use this skill whenever the user plans, reviews architecture, inspects experimen
 
 3. **Draft Safely Using Datetime Suffixes (Never Invent Obsidian `<TAG>` Prefixes)**
    - Use plain human project names (`project`) and short titles (`title`). Never invent 2–5 letter Obsidian `<TAG>` prefixes — local `handoff-sync` resolves `<TAG>` via `projects.json`.
-   - Include YAML frontmatter (`project`, `project_slug`, `title`, `status: draft|approved`, `updated`, `source: web-planner`) and structure every plan with: **Goal**, **Constraints / Risks**, **Ordered Steps**, and **Verification Gate**.
+   - Include YAML frontmatter (`project`, `project_slug`, `title`, `status: draft|approved`, `updated`, `source: web-planner`, and optional routing `handler: antigravity|bcb|manual`, `target_bot`, `runner: local|cloud`, `task_id`) and structure every plan with: **Goal**, **Constraints / Risks**, **Ordered Steps**, and **Verification Gate**. Standard Antigravity plans leave `target_bot` unset (and omit `handler`, defaulting cleanly to `antigravity`), while `GE` auto-pull leaves `handler: bcb` / `target_bot:` jobs untouched in `inbox/`.
    - **Datetime suffix required (`-YYYYMMDD-HHMM`):** Name handoff files `projects/<project-slug>/inbox/<title-slug>-YYYYMMDD-HHMM.md` (e.g., `projects/google-ecosystem/inbox/auth-fix-20261203-2045.md`) so both humans and tools know which plan is latest.
    - Keep `status: draft` until the user explicitly approves marking `status: approved`. Never delete history.
 

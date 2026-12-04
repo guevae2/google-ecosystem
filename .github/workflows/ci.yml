@@ -33,15 +33,32 @@ jobs:
       - name: Run ecosystem-hub-mcp tests
         run: uv --directory ecosystem-hub-mcp run --frozen --python 3.12 pytest -v
 
-      - name: Check notebook-mcp-proxy credential isolation
+      - name: Check credential isolation and deploy script
         run: |
           if grep -rnE "antigravity|oauth_creds" notebook-mcp-proxy/src/; then
             echo "ERROR: Forbidden credential reference found in notebook-mcp-proxy/src/"
             exit 1
           fi
+          if grep -rnE "oauth_creds" ecosystem-hub-mcp/src/ ecosystem-init/src/; then
+            echo "ERROR: Forbidden oauth_creds reference found"
+            exit 1
+          fi
+          bash -n scripts/deploy-hub.sh
 
-      - name: Check deploy-hub shell syntax
-        run: bash -n scripts/deploy-hub.sh
+      - name: Check operator manual budget and read-only Hub CI template
+        run: |
+          python3 -c '
+          from pathlib import Path
+          import sys
+          html = Path("docs/guides/operator-manual.html")
+          size = html.stat().st_size
+          assert size <= 153600, f"operator-manual.html too large: {size} > 153600"
+          tpl = Path("docs/templates/hub-inbox-lint.yml").read_text(encoding="utf-8")
+          assert "contents: read" in tpl, "Hub CI template must stay read-only"
+          assert "${{" not in tpl.split("run:", 1)[1], "No shell interpolation allowed in run block"
+          print(f"OK manual={size}B template=read-only")
+          '
+          python3 scripts/install.py --dry-run --skip-sync > /dev/null
 
       - name: Check repository secret hygiene
         run: |

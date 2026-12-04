@@ -11,7 +11,7 @@ Both backends organize files cleanly per project inside a dedicated private hub 
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 import hashlib
 import json
@@ -60,6 +60,7 @@ INDEX_ROW_RE = re.compile(
 class HTTPResponse:
     status: int
     body: bytes
+    headers: dict[str, str] = field(default_factory=dict)
 
 
 HTTPTransport = Callable[[str, str, dict[str, str], bytes | None], HTTPResponse]
@@ -100,10 +101,12 @@ def _default_http_transport(
     opener = urllib.request.build_opener(_CrossOriginStripAuthRedirectHandler())
     try:
         with opener.open(req, timeout=30) as resp:
-            return HTTPResponse(status=resp.status, body=resp.read())
+            headers_lc = {k.lower(): v for k, v in resp.headers.items()} if resp.headers else {}
+            return HTTPResponse(status=resp.status, body=resp.read(), headers=headers_lc)
     except urllib.error.HTTPError as exc:
         body = exc.read() if exc.fp is not None else b""
-        return HTTPResponse(status=exc.code, body=body)
+        headers_lc = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
+        return HTTPResponse(status=exc.code, body=body, headers=headers_lc)
     except urllib.error.URLError as exc:
         raise LintError(f"Network error contacting remote hub {url}: {exc.reason}") from exc
 
@@ -405,6 +408,10 @@ class _GitHubConflictError(LintError):
     """Internal error for optimistic-concurrency HTTP 409/422 conflicts on GitHub PUT."""
 
 
+class ConcurrentArchiveConflictError(LintError):
+    """Raised when a remote inbox plan was already archived or modified concurrently (404/409)."""
+
+
 class GitHubRepoBackend(_ProjectTreeHubBase):
     """Stores per-project handoffs cleanly in a dedicated private GitHub repository."""
 
@@ -418,10 +425,16 @@ class GitHubRepoBackend(_ProjectTreeHubBase):
         token: str | None = None,
         transport: HTTPTransport | None = None,
         api_base: str = "https://api.github.com",
+        etag_cache_path: str | Path | None = None,
+        require_private: bool = False,
     ) -> None:
         super().__init__(repo, branch=branch, transport=transport)
         self.token = _resolve_github_token(token)
         self.api_base = api_base.rstrip("/")
+        self.etag_cache_path = Path(etag_cache_path) if etag_cache_path else None
+        self.require_private = bool(require_private)
+        self._verified_private = False
+        self.last_tree_not_modified = False
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -431,29 +444,123 @@ class GitHubRepoBackend(_ProjectTreeHubBase):
             "User-Agent": "google-ecosystem-handoff-sync",
         }
 
-    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> HTTPResponse:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        extra_headers: dict[str, str] | None = None,
+    ) -> HTTPResponse:
         url = f"{self.api_base}{path}"
         headers = self._headers()
+        if extra_headers:
+            headers.update(extra_headers)
         data = None
         if payload is not None:
             headers["Content-Type"] = "application/json; charset=utf-8"
             data = json.dumps(payload).encode("utf-8")
         return self._transport(method, url, headers, data)
 
-    def _list_repo_files(self) -> list[str]:
+    def ensure_private_repo(self) -> None:
+        """Fail closed if require_private=True and GitHub reports a non-private repository."""
+        if not self.require_private or self._verified_private:
+            return
+        resp = self._request("GET", f"/repos/{self.repo}")
+        if resp.status >= 400:
+            raise LintError(f"GitHub privacy check failed for '{self.repo}' (HTTP {resp.status}).")
+        data = _decode_json(resp, "GitHub repository metadata API")
+        if not isinstance(data, dict) or data.get("private") is not True:
+            raise LintError(
+                f"Refusing auto-pull on non-private GitHub hub '{self.repo}'. "
+                "Hub repos MUST be private (or pass --allow-public-hub explicitly for synthetic tests)."
+            )
+        self._verified_private = True
+
+    def _etag_cache_key(self) -> str:
+        return f"{self.repo}@{self.branch}"
+
+    def _load_etag_cache(self) -> dict[str, dict[str, Any]]:
+        if self.etag_cache_path is None or not self.etag_cache_path.is_file():
+            return {}
+        try:
+            raw = json.loads(self.etag_cache_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    def _save_etag_cache(self, key: str, etag: str, files: list[str]) -> None:
+        if self.etag_cache_path is None:
+            return
+        cache = self._load_etag_cache()
+        cache[key] = {"etag": etag, "files": list(files)}
+        self.etag_cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = self.etag_cache_path.parent / f".{self.etag_cache_path.name}.tmp.{os.getpid()}"
+        tmp_path.write_text(json.dumps(cache, indent=2, sort_keys=True), encoding="utf-8")
+        os.replace(tmp_path, self.etag_cache_path)
+
+    def _invalidate_etag_cache(self) -> None:
+        if self.etag_cache_path is None or not self.etag_cache_path.is_file():
+            return
+        cache = self._load_etag_cache()
+        key = self._etag_cache_key()
+        if key not in cache:
+            return
+        del cache[key]
+        tmp_path = self.etag_cache_path.parent / f".{self.etag_cache_path.name}.tmp.{os.getpid()}"
+        tmp_path.write_text(json.dumps(cache, indent=2, sort_keys=True), encoding="utf-8")
+        os.replace(tmp_path, self.etag_cache_path)
+
+    def _list_repo_files(self, *, use_etag: bool = True) -> list[str]:
+        self.ensure_private_repo()
         branch_q = urllib.parse.quote(self.branch, safe="")
-        resp = self._request("GET", f"/repos/{self.repo}/git/trees/{branch_q}?recursive=1")
+        cache_key = self._etag_cache_key()
+        cached_entry: dict[str, Any] | None = None
+        extra_headers: dict[str, str] | None = None
+        if use_etag and self.etag_cache_path is not None:
+            raw_entry = self._load_etag_cache().get(cache_key)
+            if (
+                isinstance(raw_entry, dict)
+                and isinstance(raw_entry.get("etag"), str)
+                and raw_entry["etag"]
+                and isinstance(raw_entry.get("files"), list)
+                and all(isinstance(p, str) for p in raw_entry["files"])
+            ):
+                cached_entry = raw_entry
+                extra_headers = {"If-None-Match": raw_entry["etag"]}
+
+        resp = self._request(
+            "GET",
+            f"/repos/{self.repo}/git/trees/{branch_q}?recursive=1",
+            extra_headers=extra_headers,
+        )
+        if resp.status == 304:
+            if cached_entry is None:
+                raise LintError(f"GitHub tree returned HTTP 304 for '{self.repo}' without a local cache entry.")
+            self.last_tree_not_modified = True
+            return list(cached_entry["files"])
+
+        self.last_tree_not_modified = False
         if resp.status in (404, 409):
             return []
         if resp.status >= 400:
             raise LintError(f"GitHub tree list failed for '{self.repo}' (HTTP {resp.status}).")
         data = _decode_json(resp, "GitHub tree API")
         tree = data.get("tree", []) if isinstance(data, dict) else []
-        return [
+        files = [
             entry["path"]
             for entry in tree
             if isinstance(entry, dict) and entry.get("type") == "blob" and isinstance(entry.get("path"), str)
         ]
+        if self.etag_cache_path is not None:
+            resp_etag = ""
+            for hdr_name, hdr_val in resp.headers.items():
+                if hdr_name.lower() == "etag" and isinstance(hdr_val, str) and hdr_val.strip():
+                    resp_etag = hdr_val.strip()
+                    break
+            if resp_etag:
+                self._save_etag_cache(cache_key, resp_etag, files)
+        return files
 
     def _get_file_and_sha(self, rel_path: str) -> tuple[str, str] | None:
         branch_q = urllib.parse.quote(self.branch, safe="")
@@ -509,6 +616,10 @@ class GitHubRepoBackend(_ProjectTreeHubBase):
             f"/repos/{self.repo}/contents/{quoted}",
             {"message": message, "sha": sha, "branch": self.branch},
         )
+        if resp.status in (404, 409):
+            raise ConcurrentArchiveConflictError(
+                f"GitHub archive conflict deleting '{rel_path}' (HTTP {resp.status})."
+            )
         if resp.status >= 400:
             raise LintError(f"GitHub archive cleanup failed for '{rel_path}' (HTTP {resp.status}).")
 
@@ -520,21 +631,31 @@ class GitHubRepoBackend(_ProjectTreeHubBase):
         return text
 
     def save_inbox_plan(self, filename: str, content: str) -> str:
+        self.ensure_private_repo()
         proj_slug, title_slug = validate_inbox_filename(filename)
         _, remote_path, _ = self._resolve_inbox_remote_path(filename)
         self._put_file(remote_path, content, f"handoff(inbox): save {proj_slug}/{title_slug}")
         self._inbox_paths[filename] = remote_path
+        self._invalidate_etag_cache()
         return remote_path
 
     def archive_inbox_plan(self, filename: str) -> str:
+        self.ensure_private_repo()
+        was_cached = filename in self._inbox_paths
         proj_slug, remote_path, raw_name = self._resolve_inbox_remote_path(filename)
         loaded = self._get_file_and_sha(remote_path)
         if loaded is None:
+            self._inbox_paths.pop(filename, None)
+            self._invalidate_etag_cache()
+            if was_cached:
+                raise ConcurrentArchiveConflictError(
+                    f"Inbox plan '{filename}' disappeared concurrently from '{remote_path}'."
+                )
             raise FileNotFoundError(f"Inbox plan '{filename}' not found at '{remote_path}'.")
         text, orig_sha = loaded
 
         existing_old: set[str] = set()
-        for path in self._list_repo_files():
+        for path in self._list_repo_files(use_etag=False):
             m = REMOTE_PROJECT_INBOX_OLD_RE.match(path)
             if m and m.group(1) == proj_slug:
                 existing_old.add(m.group(2))
@@ -542,12 +663,20 @@ class GitHubRepoBackend(_ProjectTreeHubBase):
         archive_name = _archive_name(raw_name, lambda cand: cand in existing_old)
         archive_rel = f"projects/{proj_slug}/inbox/old/{archive_name}"
         # Copy-before-delete guarantees zero data loss on transient failures.
-        self._put_file(archive_rel, text, f"handoff(archive): move {raw_name} to old/")
-        self._delete_file(remote_path, orig_sha, f"handoff(archive): remove consumed {raw_name}")
-        self._inbox_paths.pop(filename, None)
+        try:
+            self._put_file(archive_rel, text, f"handoff(archive): move {raw_name} to old/")
+        except _GitHubConflictError as exc:
+            self._invalidate_etag_cache()
+            raise ConcurrentArchiveConflictError(str(exc)) from exc
+        try:
+            self._delete_file(remote_path, orig_sha, f"handoff(archive): remove consumed {raw_name}")
+        finally:
+            self._inbox_paths.pop(filename, None)
+            self._invalidate_etag_cache()
         return archive_rel
 
     def save_snapshot(self, project_slug: str, content: str) -> dict[str, str | None]:
+        self.ensure_private_repo()
         valid_slug = slugify_segment(project_slug, "project_slug")
         validate_snapshot_content(content)
         snap_path = f"projects/{valid_slug}/snapshot.md"
@@ -578,13 +707,16 @@ class GitHubRepoBackend(_ProjectTreeHubBase):
             except _GitHubConflictError:
                 if attempt == 2:
                     raise
+        self._invalidate_etag_cache()
         return {"saved": snap_path, "archived_previous": None, "index_updated": "projects/INDEX.md"}
 
     def save_run_card(self, project_slug: str, filename: str, json_content: str) -> str:
+        self.ensure_private_repo()
         valid_slug = slugify_segment(project_slug, "project_slug")
         clean_name = validate_run_filename(filename)
         run_path = f"projects/{valid_slug}/runs/{clean_name}"
         self._put_file(run_path, json_content, f"handoff(run): log {valid_slug}/{clean_name}")
+        self._invalidate_etag_cache()
         return run_path
 
 

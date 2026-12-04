@@ -1,6 +1,6 @@
 [project]
 name = "ecosystem-init"
-version = "0.1.0"
+version = "0.2.0"
 description = "Per-project .ecosystem.json initializer, Obsidian scaffold generator, and portable vault checker."
 requires-python = ">=3.12,<3.14"
 dependencies = []

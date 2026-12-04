@@ -1264,6 +1264,36 @@ Read ~/.config/google-ecosystem/projects.json for my active repo (pick the canon
           </div>
         </div>
       </div>
+
+      <div id="auto-handoff-v1-2" class="surface-card" style="margin-top: 18px;">
+        <div class="flex-row" style="margin-bottom: 12px;">
+          <div>
+            <h3 style="margin: 0 0 4px; font-size: 18px;">v1.2.0 Auto-Handoff &amp; Plain-Folder Mode (Optional, $0)</h3>
+            <p class="muted" style="margin: 0; font-size: 13px;">
+              Cross-platform (Linux, macOS, Windows) background sync that spends <strong>0 AI tokens</strong> on idle ticks (<code>ETag 304</code>) and leaves bot-addressed inbox tasks untouched.
+            </p>
+          </div>
+          <span class="pill soft-green">Opt-in · Obsidian Optional</span>
+        </div>
+
+        <div class="grid-2">
+          <div class="inset-box">
+            <strong style="font-size: 14px;">Mode 1 vs. Mode 2 Auto-Pull (<code>hub-watcher</code>)</strong>
+            <p class="muted" style="margin: 6px 0 0; font-size: 13px;">
+              <strong>Mode 1 (Quiet Pull):</strong> <code>scripts/install.py --auto-handoff mode1</code> pulls <code>approved</code> plans every 5 min (via Antigravity sidecar, <code>systemd</code>, <code>launchd</code>, or Windows Task Scheduler).<br/>
+              <strong>Mode 2 (+ Review Wake):</strong> <code>handoff-sync render-schedule --target antigravity-sidecar --wake review --install</code> opens 1 review-first <code>agentapi new-conversation</code> per repo when new plans land (enable <code>sidecars.hub-watcher.enabled: true</code> + <code>projectId</code> in <code>config.json</code>).
+            </p>
+          </div>
+
+          <div class="inset-box">
+            <strong style="font-size: 14px;">No Obsidian? Plain <code>.handoff/</code> + Hub Linter CI</strong>
+            <p class="muted" style="margin: 6px 0 0; font-size: 13px;">
+              Pass <code>--no-obsidian</code> to <code>ecosystem-init</code> (auto-derives tag, stores plans in <code>&lt;repo&gt;/.handoff/</code>, checks with <code>ecosystem-check --plain-folder</code>), or read Hub directly via <code>handoff-sync list-inbox</code> / <code>read-inbox</code>.<br/>
+              Copy <code>docs/templates/hub-inbox-lint.yml</code> to your private Hub for instant read-only <code>on: push</code> checks (<code>permissions: contents: read</code>).
+            </p>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- Section 2: Use-Case Playbooks & Animated Motion Walkthroughs -->

@@ -54,3 +54,16 @@ uv --directory <PATH_TO_ECOSYSTEM_REPO>/ecosystem-init run --python 3.12 ecosyst
   --prefix "<TAG>" \
   --master "Record - <Project Name>.md"
 ```
+
+Activate **without Obsidian** (plain `<repo>/.handoff/old/` folder, `--tag` optional):
+```bash
+uv --directory <PATH_TO_ECOSYSTEM_REPO>/ecosystem-init run --python 3.12 ecosystem-init \
+  --repo "<TARGET_REPO_DIR>" \
+  --project "<Project Name>" \
+  --no-obsidian \
+  --handoff-mode 1A-github \
+  --hub-repo "<owner>/agy-handoff-hub"
+
+uv --directory <PATH_TO_ECOSYSTEM_REPO>/ecosystem-init run --python 3.12 ecosystem-check \
+  --plain-folder "<TARGET_REPO_DIR>/.handoff"
+```

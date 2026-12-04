@@ -31,6 +31,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--vault", default=None, help="Path to local Obsidian Vault root.")
     parser.add_argument("--vault-folder", default=None, help="Override Obsidian folder name.")
     parser.add_argument(
+        "--no-obsidian",
+        action="store_true",
+        help="Use a plain local Markdown handoff folder (<repo>/.handoff by default) instead of Obsidian.",
+    )
+    parser.add_argument(
+        "--handoff-dir",
+        default=None,
+        help="Optional custom plain handoff folder path (only with --no-obsidian; default: <repo>/.handoff).",
+    )
+    parser.add_argument(
         "--handoff-mode",
         default="1B",
         choices=sorted(VALID_HANDOFF_MODES),
@@ -95,6 +105,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"Cannot combine mutually exclusive modes: {', '.join(active_modes)}.")
     if args.alias and not args.register_only:
         parser.error("--alias is only supported with --register-only.")
+    if args.no_obsidian and (args.vault or args.vault_folder):
+        parser.error("--no-obsidian cannot be combined with --vault or --vault-folder.")
+    if args.handoff_dir and not args.no_obsidian:
+        parser.error("--handoff-dir requires --no-obsidian.")
 
     try:
         if args.scan_repos:
@@ -107,8 +121,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.from_inbox:
-            if not args.tag or not args.vault:
-                parser.error("--from-inbox requires --tag and --vault.")
+            if not args.no_obsidian and (not args.tag or not args.vault):
+                parser.error("--from-inbox requires --tag and --vault (or pass --no-obsidian).")
             boot_res = init_from_inbox(
                 args.from_inbox,
                 repo_dir=args.repo,
@@ -116,6 +130,8 @@ def main(argv: list[str] | None = None) -> int:
                 vault_root=args.vault,
                 project_name=args.project,
                 vault_project_folder=args.vault_folder,
+                no_obsidian=args.no_obsidian,
+                handoff_dir=args.handoff_dir,
                 handoff_mode=args.handoff_mode,
                 handoff_bucket=args.handoff_bucket,
                 hub_repo=args.hub_repo,
@@ -133,9 +149,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Promoted plan: {boot_res['promoted_plan']}")
             return 0
 
-        if not args.project or not args.tag or not args.vault:
+        if args.no_obsidian:
+            if not args.project:
+                parser.error("--project is required with --no-obsidian.")
+        elif not args.project or not args.tag or not args.vault:
             parser.error(
-                "--project, --tag, and --vault are required (unless using --scan-repos or --from-inbox)."
+                "--project, --tag, and --vault are required (unless using --scan-repos, --from-inbox, or --no-obsidian)."
             )
 
         if args.register_only:
@@ -146,6 +165,8 @@ def main(argv: list[str] | None = None) -> int:
                 repo_dir=args.repo,
                 vault_root=args.vault,
                 vault_project_folder=args.vault_folder,
+                no_obsidian=args.no_obsidian,
+                handoff_dir=args.handoff_dir,
                 aliases=args.alias,
                 handoff_mode=explicit_mode,
                 hub_repo=args.hub_repo,
@@ -168,6 +189,8 @@ def main(argv: list[str] | None = None) -> int:
             tag=args.tag,
             vault_root=args.vault,
             vault_project_folder=args.vault_folder,
+            no_obsidian=args.no_obsidian,
+            handoff_dir=args.handoff_dir,
             handoff_mode=args.handoff_mode,
             handoff_bucket=args.handoff_bucket,
             hub_repo=args.hub_repo,
@@ -186,7 +209,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result.to_dict(), indent=2))
     else:
         print(f"Manifest: {result.manifest_path}")
-        print(f"Vault folder: {result.vault_project_dir}")
+        if result.vault_project_dir is not None:
+            print(f"Vault folder: {result.vault_project_dir}")
+        else:
+            print(f"Handoff dir: {result.handoff_dir}")
         print(f"Created {len(result.created_files)} files cleanly.")
     return 0
 

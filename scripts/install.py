@@ -163,6 +163,54 @@ def render_mcp_snippet(repo_root: Path) -> str:
     return json.dumps(snippet, indent=2)
 
 
+def install_auto_handoff(
+    repo_root: Path,
+    *,
+    mode: str = "none",
+    target: str = "antigravity-sidecar",
+    config_dir: str | None = None,
+    dry_run: bool = False,
+    runner: Any = subprocess.run,
+    uv_bin: str | None = None,
+) -> dict[str, Any] | None:
+    """Optionally render/install Mode 1 or Mode 2 Auto-Handoff schedule (`none` skips all writes)."""
+    if mode == "none":
+        return None
+    if mode not in {"mode1", "mode2"}:
+        raise RuntimeError(f"Unsupported --auto-handoff mode '{mode}'. Expected 'none', 'mode1', or 'mode2'.")
+    wake = "review" if mode == "mode2" else "none"
+    resolved_uv = uv_bin or shutil.which("uv") or "uv"
+    hub_dir = (repo_root / "ecosystem-hub-mcp").resolve()
+    cmd = [
+        resolved_uv,
+        "--directory",
+        str(hub_dir),
+        "run",
+        "--python",
+        "3.12",
+        "handoff-sync",
+        "render-schedule",
+        "--target",
+        target,
+        "--wake",
+        wake,
+        "--install",
+    ]
+    if config_dir:
+        cmd.extend(["--config-dir", config_dir])
+    if dry_run:
+        cmd.append("--dry-run")
+    else:
+        runner(cmd, check=True)
+    return {
+        "mode": mode,
+        "wake": wake,
+        "target": target,
+        "command": cmd,
+        "dry_run": dry_run,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="install.py",
@@ -189,6 +237,23 @@ def main(argv: list[str] | None = None) -> int:
         default=str(default_repo_root()),
         help="Override google-ecosystem repository root.",
     )
+    parser.add_argument(
+        "--auto-handoff",
+        default="none",
+        choices=["none", "mode1", "mode2"],
+        help="Opt-in Auto-Handoff schedule: none (default), mode1 (0-token sync), or mode2 (+ review-first wake).",
+    )
+    parser.add_argument(
+        "--schedule-target",
+        default="antigravity-sidecar",
+        choices=["antigravity-sidecar", "systemd", "launchd", "windows-task"],
+        help="Schedule target when --auto-handoff is mode1 or mode2 (default: antigravity-sidecar).",
+    )
+    parser.add_argument(
+        "--config-dir",
+        default=None,
+        help="Optional target directory override when installing --auto-handoff.",
+    )
     args = parser.parse_args(argv)
 
     repo_root = Path(args.repo_root).expanduser().resolve()
@@ -210,6 +275,20 @@ def main(argv: list[str] | None = None) -> int:
         for item in skill_res:
             prefix = "[dry-run] " if args.dry_run else ""
             print(f"{prefix}Skill {item['skill']}: {item['mode']} -> {item['target']}")
+
+        auto_res = install_auto_handoff(
+            repo_root,
+            mode=args.auto_handoff,
+            target=args.schedule_target,
+            config_dir=args.config_dir,
+            dry_run=args.dry_run,
+        )
+        if auto_res is not None:
+            prefix = "[dry-run] " if args.dry_run else ""
+            print(
+                f"{prefix}Auto-Handoff ({auto_res['mode']}, wake={auto_res['wake']}): "
+                + " ".join(auto_res["command"])
+            )
     except (RuntimeError, subprocess.CalledProcessError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -217,7 +296,8 @@ def main(argv: list[str] | None = None) -> int:
     web_skill_dir = (repo_root / "web-skills" / "ecosystem-planner").resolve()
     print("\n--- Optional next steps ---")
     print(f"1. Upload {web_skill_dir} once in Gemini Web App (Customize -> Skills).")
-    print("2. If using Gemini Notebook MCP, merge into ~/.gemini/config/mcp_config.json (or Antigravity mcp_config.json):")
+    print("2. Optional Auto-Handoff ($0, opt-in): run install.py --auto-handoff mode1 (quiet pull) or mode2 (+ review wake).")
+    print("3. If using Gemini Notebook MCP, merge into ~/.gemini/config/mcp_config.json (or Antigravity mcp_config.json):")
     print(render_mcp_snippet(repo_root))
     return 0
 

@@ -1,0 +1,38 @@
+name: Hub Inbox & Snapshot Lint
+
+on:
+  push:
+    paths:
+      - "projects/*/inbox/*.md"
+      - "projects/*/snapshot.md"
+      - "projects/*/runs/*.json"
+  pull_request:
+    paths:
+      - "projects/*/inbox/*.md"
+      - "projects/*/snapshot.md"
+      - "projects/*/runs/*.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout private Hub repository
+        uses: actions/checkout@v4
+
+      - name: Checkout google-ecosystem read-only linter
+        uses: actions/checkout@v4
+        with:
+          repository: guevae2/google-ecosystem
+          path: _ge-linter
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate Hub inbox, snapshots, and run cards (read-only)
+        run: uv --directory _ge-linter/ecosystem-hub-mcp run --frozen --python 3.12 handoff-sync lint-hub --hub-root .

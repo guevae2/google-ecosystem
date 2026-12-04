@@ -59,6 +59,53 @@ AUTOLOG_RE = re.compile(r"<!-- auto:log start -->.*?<!-- auto:log end -->", re.D
 STATUS_CARD_RE = re.compile(
     r"Status card\*\* \(updated (\d{4}-\d{2}-\d{2} \d{2}:\d{2})\)"
 )
+MAX_PLAIN_NOTE_BYTES = 200 * 1024
+PLAIN_TAG_FILENAME_RE = re.compile(r"^[A-Z]{2,5} [A-Za-z0-9][A-Za-z0-9 _.-]*\.md$")
+FENCED_CODE_RE = re.compile(r"(?m)^[ \t]*(```|~~~)[^\n]*\n.*?^[ \t]*\1[ \t]*$", re.S)
+INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)+?\1")
+
+
+def _strip_markdown_code(text: str) -> str:
+    """Remove fenced and inline backtick code spans so syntax examples are not parsed as links."""
+    without_fences = FENCED_CODE_RE.sub("", text)
+    return INLINE_CODE_RE.sub("", without_fences)
+
+
+def _scan_note_content(p: Path, txt: str, details: list[str]) -> tuple[int, int, int, int]:
+    """Check banned model words, secrets, and file:// link targets/lines on one Markdown note."""
+    model = keys = bad_file = bad_line = 0
+    body = LINK_TARGET_RE.sub("](LINK)", txt)
+    body = AUTOLOG_RE.sub("", body)
+    for match in MODEL_RE.findall(body):
+        model += 1
+        details.append(f"banned model word '{match}' in {p}")
+    for label, pat in SECRET_PATTERNS:
+        for _match in pat.finditer(txt):
+            keys += 1
+            details.append(f"key-like string ({label}) in {p}")
+    for ln in txt.split("\n"):
+        for fm in FLINK_RE.finditer(ln):
+            parsed_uri = urllib.parse.urlparse(fm.group(1))
+            raw_path = urllib.request.url2pathname(parsed_uri.path)
+            target_path = Path(raw_path)
+            if not target_path.exists():
+                bad_file += 1
+                details.append(f"missing file:// target {raw_path} in {p}")
+                continue
+            lab = re.search(r":(\d+)\s*$", ln[: fm.start()].rsplit("[", 1)[-1])
+            if lab and target_path.is_file():
+                line_count = sum(
+                    1
+                    for _ in target_path.open(
+                        encoding="utf-8", errors="replace"
+                    )
+                )
+                if int(lab.group(1)) > line_count:
+                    bad_line += 1
+                    details.append(
+                        f"line {lab.group(1)} past end ({line_count}) in {raw_path}"
+                    )
+    return model, keys, bad_file, bad_line
 
 
 @dataclass(frozen=True)
@@ -130,41 +177,15 @@ def check_vault_folder(
                     bad_prefix += 1
                     details.append(f"note missing prefix '{clean_prefix} ': {p}")
             txt = p.read_text(encoding="utf-8", errors="replace")
-            for target in WIKILINK_RE.findall(txt):
+            for target in WIKILINK_RE.findall(_strip_markdown_code(txt)):
                 if target.strip().casefold() not in names:
                     bad_wiki += 1
                     details.append(f"broken wikilink [[{target}]] in {p}")
-            body = LINK_TARGET_RE.sub("](LINK)", txt)
-            body = AUTOLOG_RE.sub("", body)
-            for match in MODEL_RE.findall(body):
-                model += 1
-                details.append(f"banned model word '{match}' in {p}")
-            for label, pat in SECRET_PATTERNS:
-                for _match in pat.finditer(txt):
-                    keys += 1
-                    details.append(f"key-like string ({label}) in {p}")
-            for ln in txt.split("\n"):
-                for fm in FLINK_RE.finditer(ln):
-                    parsed_uri = urllib.parse.urlparse(fm.group(1))
-                    raw_path = urllib.request.url2pathname(parsed_uri.path)
-                    target_path = Path(raw_path)
-                    if not target_path.exists():
-                        bad_file += 1
-                        details.append(f"missing file:// target {raw_path} in {p}")
-                        continue
-                    lab = re.search(r":(\d+)\s*$", ln[: fm.start()].rsplit("[", 1)[-1])
-                    if lab and target_path.is_file():
-                        line_count = sum(
-                            1
-                            for _ in target_path.open(
-                                encoding="utf-8", errors="replace"
-                            )
-                        )
-                        if int(lab.group(1)) > line_count:
-                            bad_line += 1
-                            details.append(
-                                f"line {lab.group(1)} past end ({line_count}) in {raw_path}"
-                            )
+            n_model, n_keys, n_file, n_line = _scan_note_content(p, txt, details)
+            model += n_model
+            keys += n_keys
+            bad_file += n_file
+            bad_line += n_line
 
     stale = "no master record"
     mp = resolved_folder / master
@@ -213,13 +234,100 @@ def check_vault_folder(
     )
 
 
+def check_plain_handoff_dir(
+    *,
+    folder: str | Path,
+    prefix: str = "",
+) -> CheckResult:
+    """Validate a `--no-obsidian` handoff folder without requiring vault wikilinks or Record notes."""
+    resolved_folder = Path(folder).expanduser().resolve()
+    clean_prefix = prefix.strip()
+    details: list[str] = []
+    bad_size = bad_prefix = bad_file = bad_line = model = keys = notes = 0
+
+    if (resolved_folder.exists() or resolved_folder.is_symlink()) and not resolved_folder.is_dir():
+        details.append(f"plain handoff path is not a directory: {resolved_folder}")
+        stamp = datetime.now().strftime("%H:%M")
+        return CheckResult(
+            ok=False,
+            notes=0,
+            broken_links=0,
+            missing_files=0,
+            lines_past_end=0,
+            duplicate_names=0,
+            model_names=0,
+            key_like=0,
+            master_status="plain-folder mode",
+            summary_line=f"{stamp} doc check: NEEDS A LOOK - not a directory ({resolved_folder})",
+            details=tuple(details),
+        )
+
+    for root, dirs, files in os.walk(resolved_folder):
+        dirs[:] = [d for d in dirs if d not in {".git", "old"}]
+        for fname in sorted(files):
+            if not fname.endswith(".md"):
+                continue
+            p = Path(root) / fname
+            notes += 1
+            if clean_prefix:
+                if not fname.startswith(f"{clean_prefix} "):
+                    bad_prefix += 1
+                    details.append(f"note missing prefix '{clean_prefix} ': {p}")
+            elif not PLAIN_TAG_FILENAME_RE.match(fname):
+                bad_prefix += 1
+                details.append(f"note missing '<TAG> ' prefix: {p}")
+
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            byte_len = len(txt.encode("utf-8"))
+            if byte_len > MAX_PLAIN_NOTE_BYTES:
+                bad_size += 1
+                details.append(
+                    f"note exceeds maximum size of {MAX_PLAIN_NOTE_BYTES} bytes ({byte_len} bytes): {p}"
+                )
+
+            n_model, n_keys, n_file, n_line = _scan_note_content(p, txt, details)
+            model += n_model
+            keys += n_keys
+            bad_file += n_file
+            bad_line += n_line
+
+    problems = bad_size + bad_prefix + bad_file + bad_line + model + keys
+    ok = problems == 0
+    stamp = datetime.now().strftime("%H:%M")
+    status_label = "OK" if ok else "NEEDS A LOOK"
+    summary_line = (
+        f"{stamp} doc check: {status_label} - notes {notes}; broken links 0; "
+        f"missing files {bad_file}; lines past end {bad_line}; duplicate names 0; "
+        f"model names {model}; key-like {keys}; oversize {bad_size}; bad prefix {bad_prefix}; "
+        f"master: plain-folder mode"
+    )
+    return CheckResult(
+        ok=ok,
+        notes=notes,
+        broken_links=0,
+        missing_files=bad_file,
+        lines_past_end=bad_line,
+        duplicate_names=0,
+        model_names=model,
+        key_like=keys,
+        master_status="plain-folder mode",
+        summary_line=summary_line,
+        details=tuple(details),
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ecosystem-check",
-        description="Portable Obsidian project folder hygiene and link checker.",
+        description="Portable Obsidian project folder or plain handoff folder hygiene and link checker.",
     )
-    parser.add_argument("--vault", required=True, help="Path to Obsidian Vault root.")
-    parser.add_argument("--folder", required=True, help="Path to project folder inside vault.")
+    parser.add_argument("--vault", default=None, help="Path to Obsidian Vault root.")
+    parser.add_argument("--folder", default=None, help="Path to project folder inside vault.")
+    parser.add_argument(
+        "--plain-folder",
+        default=None,
+        help="Path to a plain --no-obsidian handoff folder (skip vault wikilink & Record checks).",
+    )
     parser.add_argument("--prefix", default="", help="Optional project tag prefix.")
     parser.add_argument("--master", default="none", help="Master Record filename (e.g. 'Record - X.md').")
     parser.add_argument("--log", default="none", help="Optional project log path or 'none'.")
@@ -228,14 +336,25 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    result = check_vault_folder(
-        vault_root=args.vault,
-        folder=args.folder,
-        prefix=args.prefix,
-        master=args.master,
-        log_path=args.log,
-    )
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.plain_folder:
+        if args.vault or args.folder:
+            parser.error("--plain-folder cannot be combined with --vault or --folder.")
+        result = check_plain_handoff_dir(
+            folder=args.plain_folder,
+            prefix=args.prefix,
+        )
+    elif args.vault and args.folder:
+        result = check_vault_folder(
+            vault_root=args.vault,
+            folder=args.folder,
+            prefix=args.prefix,
+            master=args.master,
+            log_path=args.log,
+        )
+    else:
+        parser.error("Provide either --plain-folder <path> OR both --vault and --folder.")
     if args.json:
         print(json.dumps(result.to_dict(), indent=2))
     else:

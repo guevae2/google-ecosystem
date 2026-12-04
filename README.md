@@ -12,8 +12,8 @@ I built this because bouncing between web planning chats, notebooks, local code,
 
 ## What's in this repo
 
-- [`ecosystem-init/`](ecosystem-init/) — Three CLIs (`ecosystem-init`, `ecosystem-check`, `ecosystem-hygiene`) that create a `.ecosystem.json` manifest per repo, register projects in `projects.json`, scaffold a unique-tag Obsidian folder (or bootstrap from `--from-inbox`) after checking the whole vault for duplicate note names, lint links/secrets, and archive finished handoff notes older than 14 days into `_Handoff/old/`.
-- [`ecosystem-hub-mcp/`](ecosystem-hub-mcp/) — `handoff-sync` CLI supporting zero-server **GitHub (`1A-github`)** and **Hugging Face (`1A-hf`)** private hub repos (`projects/<slug>/` + `projects/INDEX.md` + `-YYYYMMDD-HHMM` filenames), plus the optional Cloud Run FastMCP server (`9` scoped tools, Google email allowlist, write-time linter).
+- [`ecosystem-init/`](ecosystem-init/) — Three CLIs (`ecosystem-init`, `ecosystem-check`, `ecosystem-hygiene`) supporting both full Obsidian vaults and `--no-obsidian` plain `.handoff/` folders (with auto-derived tags), unique-tag checks, lint checks (`--plain-folder`), and 14-day archiving into `old/`.
+- [`ecosystem-hub-mcp/`](ecosystem-hub-mcp/) — `handoff-sync` CLI supporting zero-server **GitHub (`1A-github`)** and **Hugging Face (`1A-hf`)** private hub repos (`projects/<slug>/` + `projects/INDEX.md` + `-YYYYMMDD-HHMM` filenames), zero-token `auto-pull` (Mode 1 quiet pull / opt-in Mode 2 consolidated review wake) + `render-schedule` (`antigravity-sidecar`, `systemd`, `launchd`, `windows-task`), read-only `list-inbox`/`read-inbox`/`lint-hub`, plus the optional Cloud Run FastMCP server (`9` scoped tools).
 - [`notebook-mcp-proxy/`](notebook-mcp-proxy/) — Local `stdio` proxy for `notebook.googleapis.com/mcp` (and optionally `colaboratory.googleapis.com/mcp` via `NOTEBOOK_MCP_ENDPOINT` + `NOTEBOOK_ADC_SCOPES`) using standard Google user ADC credentials, proactive token refresh before expiry, and automatic disk reload after re-login.
 - [`colab-helper/`](colab-helper/) — Self-contained `log_run.py` Colab Run Card logger writing `<= 16 KiB` JSON scorecards directly to GitHub, Hugging Face Datasets, GCS `_Runs/`, or Drive `ML-Hub`.
 - [`scripts/`](scripts/) — Cross-platform installer ([`install.py`](scripts/install.py)) to sync environments and link Antigravity skills, plus [`deploy-hub.sh`](scripts/deploy-hub.sh) for Cloud Run + GCS + Secret Manager deployment (`--dry-run` supported).
@@ -89,10 +89,11 @@ Choose **GitHub Hub (`1A-github`)**, **Hugging Face Hub (`1A-hf`)**, **Cloud Run
 | **3. GCP Cloud Run Hub *(mode `1A-cloudrun`)* ** | `$0` Always-Free (`~$0.12/mo` secrets) | Yes (GCS + Secret Manager) | Flat prefixes (`_Inbox/`, `_Snapshots/`) | Strict **write-time** server linter before bytes land, OAuth DCR persisted in GCS `_oauth/`. |
 | **4. Google Drive bridge *(mode `1B`, worldwide fallback)* ** | `$0` | No | Docs folder (`AGY-Handoff`) | Works in every region outside US Developer Mode via Antigravity `gdrive`/`gdocs` plugins. |
 
-## Weekly Cleanup
+## Weekly Cleanup & Optional Auto-Handoff (`v1.2.0`)
 
-- Across macOS, Windows, and Linux, you can run `handoff-hygiene` weekly through Antigravity `/schedule` against `_Handoff/` and your project folder.
-- On Linux headless hosts, you can wire `ecosystem-hygiene` to a weekly `systemd --user` timer per project. See [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md) and [`skills/handoff-hygiene/SKILL.md`](skills/handoff-hygiene/SKILL.md).
+- **Auto-Handoff (`$0`, opt-in):** Run `scripts/install.py --auto-handoff mode1` (quiet 5-min `ETag 304` pull via `antigravity-sidecar` or OS schedulers, `0` AI tokens when idle) or `--auto-handoff mode2` (same `0`-token pre-check, opening `1` consolidated review-first `agentapi new-conversation` per updated project). Copy [`docs/templates/hub-inbox-lint.yml`](docs/templates/hub-inbox-lint.yml) into your private Hub repo for instant read-only `on: push` lint validation.
+- **No Obsidian? Use `--no-obsidian`:** Pass `--no-obsidian` (tag auto-derived if omitted) to store plans cleanly in `<repo>/.handoff/` or inspect Hub plans directly via `handoff-sync list-inbox` / `read-inbox`.
+- **Weekly Hygiene:** Run `handoff-hygiene` weekly through Antigravity `/schedule` or a Linux `systemd --user` timer against `_Handoff/` (or `.handoff/` with `--plain-check`). See [`docs/WALKTHROUGH.md`](docs/WALKTHROUGH.md) and [`skills/handoff-hygiene/SKILL.md`](skills/handoff-hygiene/SKILL.md).
 
 ## Terms of Service Guardrails
 

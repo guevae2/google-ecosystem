@@ -15,9 +15,11 @@ from ecosystem_init.registry import (
     LINE_SEP_RE,
     RegistryError,
     VALID_HANDOFF_MODES,
+    _resolve_plain_handoff_dir,
     _resolve_vault_project_folder,
     _validate_handoff_config,
     _validate_safe_text,
+    derive_project_tag,
     slugify_project,
     upsert_project_entry,
 )
@@ -43,16 +45,20 @@ class InitResult:
     """Result summary produced by init_project."""
 
     manifest_path: Path
-    vault_project_dir: Path
+    vault_project_dir: Path | None
     handoff_old_dir: Path
     created_files: tuple[Path, ...]
     registry_path: Path | None = None
+    handoff_dir: Path | None = None
+    obsidian_enabled: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "manifest_path": str(self.manifest_path),
-            "vault_project_dir": str(self.vault_project_dir),
+            "vault_project_dir": str(self.vault_project_dir) if self.vault_project_dir else None,
             "handoff_old_dir": str(self.handoff_old_dir),
+            "handoff_dir": str(self.handoff_dir) if self.handoff_dir else None,
+            "obsidian_enabled": self.obsidian_enabled,
             "created_files": [str(p) for p in self.created_files],
             "registry_path": str(self.registry_path) if self.registry_path else None,
         }
@@ -286,9 +292,11 @@ def init_project(
     *,
     repo_dir: str | Path,
     project_name: str,
-    tag: str,
-    vault_root: str | Path,
+    tag: str | None = None,
+    vault_root: str | Path | None = None,
     vault_project_folder: str | None = None,
+    no_obsidian: bool = False,
+    handoff_dir: str | Path | None = None,
     handoff_mode: str = "1B",
     handoff_bucket: str | None = None,
     hub_repo: str | None = None,
@@ -300,11 +308,84 @@ def init_project(
     now: datetime | None = None,
     registry_path: str | Path | None = None,
 ) -> InitResult:
-    """Initialize .ecosystem.json in repo_dir and scaffold the Obsidian project folder."""
+    """Initialize .ecosystem.json in repo_dir and scaffold Obsidian or plain `.handoff/`."""
+    resolved_repo = Path(repo_dir).expanduser().resolve()
+    manifest_path = resolved_repo / ".ecosystem.json"
+
+    if no_obsidian:
+        if vault_root is not None or vault_project_folder is not None:
+            raise EcosystemConfigError(
+                "Cannot combine no_obsidian=True with vault_root or vault_project_folder."
+            )
+        try:
+            chosen_tag = tag if (isinstance(tag, str) and tag.strip()) else derive_project_tag(project_name)
+        except RegistryError as exc:
+            raise EcosystemConfigError(str(exc)) from exc
+        clean_project, clean_tag, clean_hub_repo = _validate_inputs(
+            project_name, chosen_tag, handoff_mode, hygiene_scheduler, hub_repo=hub_repo
+        )
+        try:
+            resolved_handoff = _resolve_plain_handoff_dir(resolved_repo, handoff_dir)
+        except RegistryError as exc:
+            raise EcosystemConfigError(str(exc)) from exc
+        if manifest_path.exists() and not force:
+            raise EcosystemConfigError(
+                f"{manifest_path} already exists; pass force=True (--force) to overwrite."
+            )
+        handoff_old_dir = resolved_handoff / "old"
+        resolved_repo.mkdir(parents=True, exist_ok=True)
+        handoff_old_dir.mkdir(parents=True, exist_ok=True)
+
+        manifest: dict[str, Any] = {
+            "schema_version": 1,
+            "project_name": clean_project,
+            "tag": clean_tag,
+            "obsidian_enabled": False,
+            "vault_root": None,
+            "vault_project_folder": None,
+            "handoff_dir": str(resolved_handoff),
+            "handoff_mode": handoff_mode,
+            "handoff_bucket": handoff_bucket,
+            "drive_handoff_folder": drive_handoff_folder,
+            "gcp_project_id": gcp_project_id,
+            "notebook_id": notebook_id,
+            "hygiene_scheduler": hygiene_scheduler,
+        }
+        if clean_hub_repo:
+            manifest["hub_repo"] = clean_hub_repo
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+        reg_path = upsert_project_entry(
+            project_name=clean_project,
+            tag=clean_tag,
+            repo_dir=resolved_repo,
+            vault_root=None,
+            vault_project_dir=None,
+            obsidian_enabled=False,
+            handoff_dir=resolved_handoff,
+            handoff_mode=handoff_mode if clean_hub_repo or handoff_mode != "1B" else None,
+            hub_repo=clean_hub_repo,
+            notebook_id=notebook_id,
+            registry_path=registry_path,
+        )
+        return InitResult(
+            manifest_path=manifest_path,
+            vault_project_dir=None,
+            handoff_old_dir=handoff_old_dir,
+            created_files=(manifest_path,),
+            registry_path=reg_path,
+            handoff_dir=resolved_handoff,
+            obsidian_enabled=False,
+        )
+
+    if handoff_dir is not None:
+        raise EcosystemConfigError("handoff_dir is only supported when no_obsidian=True.")
+    if not tag or vault_root is None:
+        raise EcosystemConfigError("tag and vault_root are required unless no_obsidian=True.")
+
     clean_project, clean_tag, clean_hub_repo = _validate_inputs(
         project_name, tag, handoff_mode, hygiene_scheduler, hub_repo=hub_repo
     )
-    resolved_repo = Path(repo_dir).expanduser().resolve()
     try:
         resolved_vault, vault_project_dir = _resolve_vault_project_folder(
             vault_root,
@@ -316,7 +397,6 @@ def init_project(
         raise EcosystemConfigError(str(exc)) from exc
     folder_name = vault_project_dir.name
 
-    manifest_path = resolved_repo / ".ecosystem.json"
     handoff_old_dir = resolved_vault / "_Handoff" / "old"
 
     if manifest_path.exists() and not force:
@@ -396,6 +476,7 @@ def init_project(
         repo_dir=resolved_repo,
         vault_root=resolved_vault,
         vault_project_dir=vault_project_dir,
+        obsidian_enabled=True,
         handoff_mode=handoff_mode if clean_hub_repo or handoff_mode != "1B" else None,
         hub_repo=clean_hub_repo,
         notebook_id=notebook_id,
@@ -408,6 +489,8 @@ def init_project(
         handoff_old_dir=handoff_old_dir,
         created_files=tuple(created),
         registry_path=reg_path,
+        handoff_dir=resolved_vault / "_Handoff",
+        obsidian_enabled=True,
     )
 
 
@@ -490,10 +573,12 @@ def init_from_inbox(
     inbox_file: str | Path,
     *,
     repo_dir: str | Path,
-    tag: str,
-    vault_root: str | Path,
+    tag: str | None = None,
+    vault_root: str | Path | None = None,
     project_name: str | None = None,
     vault_project_folder: str | None = None,
+    no_obsidian: bool = False,
+    handoff_dir: str | Path | None = None,
     handoff_mode: str = "1B",
     handoff_bucket: str | None = None,
     hub_repo: str | None = None,
@@ -505,50 +590,87 @@ def init_from_inbox(
     now: datetime | None = None,
     registry_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Bootstrap a brand-new project from an unmatched `_Inbox` plan after collision checks."""
+    """Bootstrap a brand-new project from an unmatched `_Inbox` plan cleanly."""
     parsed = parse_inbox_plan_file(inbox_file)
     chosen_project = (project_name or parsed["project"]).strip()
-    clean_project, clean_tag, _clean_hub_repo = _validate_inputs(
-        chosen_project, tag, handoff_mode, hygiene_scheduler, hub_repo=hub_repo
-    )
     try:
         title_slug = slugify_project(parsed["title"])
     except RegistryError as exc:
         raise EcosystemConfigError(str(exc)) from exc
 
-    promoted_name = f"{clean_tag} plan - {title_slug}.md"
-    resolved_vault = Path(vault_root).expanduser().resolve()
-    handoff_dir = resolved_vault / "_Handoff"
-    target_path = (handoff_dir / promoted_name).resolve()
+    current_time = now or _default_now()
 
-    # Preflight collision check for the promoted plan name before writing anything.
-    existing_stems = _scan_existing_note_stems(resolved_vault)
-    promoted_stem = Path(promoted_name).stem.casefold()
-    if promoted_stem in existing_stems and existing_stems[promoted_stem].resolve() != target_path:
-        raise CollisionError(
-            f"Promoted plan {promoted_name} conflicts with existing note {existing_stems[promoted_stem]}"
+    if no_obsidian:
+        if vault_root is not None or vault_project_folder is not None:
+            raise EcosystemConfigError(
+                "Cannot combine no_obsidian=True with vault_root or vault_project_folder."
+            )
+        try:
+            chosen_tag = tag if (isinstance(tag, str) and tag.strip()) else derive_project_tag(chosen_project)
+        except RegistryError as exc:
+            raise EcosystemConfigError(str(exc)) from exc
+        clean_project, clean_tag, _clean_hub_repo = _validate_inputs(
+            chosen_project, chosen_tag, handoff_mode, hygiene_scheduler, hub_repo=hub_repo
+        )
+        promoted_name = f"{clean_tag} plan - {title_slug}.md"
+        init_res = init_project(
+            repo_dir=repo_dir,
+            project_name=clean_project,
+            tag=clean_tag,
+            no_obsidian=True,
+            handoff_dir=handoff_dir,
+            handoff_mode=handoff_mode,
+            handoff_bucket=handoff_bucket,
+            hub_repo=hub_repo,
+            drive_handoff_folder=drive_handoff_folder,
+            gcp_project_id=gcp_project_id,
+            notebook_id=notebook_id,
+            hygiene_scheduler=hygiene_scheduler,
+            force=force,
+            now=current_time,
+            registry_path=registry_path,
+        )
+        dest_handoff_dir = init_res.handoff_dir
+        assert dest_handoff_dir is not None
+        target_path = (dest_handoff_dir / promoted_name).resolve()
+    else:
+        if not tag or vault_root is None:
+            raise EcosystemConfigError("tag and vault_root are required unless no_obsidian=True.")
+        clean_project, clean_tag, _clean_hub_repo = _validate_inputs(
+            chosen_project, tag, handoff_mode, hygiene_scheduler, hub_repo=hub_repo
+        )
+        promoted_name = f"{clean_tag} plan - {title_slug}.md"
+        resolved_vault = Path(vault_root).expanduser().resolve()
+        dest_handoff_dir = resolved_vault / "_Handoff"
+        target_path = (dest_handoff_dir / promoted_name).resolve()
+
+        # Preflight collision check for the promoted plan name before writing anything.
+        existing_stems = _scan_existing_note_stems(resolved_vault)
+        promoted_stem = Path(promoted_name).stem.casefold()
+        if promoted_stem in existing_stems and existing_stems[promoted_stem].resolve() != target_path:
+            raise CollisionError(
+                f"Promoted plan {promoted_name} conflicts with existing note {existing_stems[promoted_stem]}"
+            )
+
+        init_res = init_project(
+            repo_dir=repo_dir,
+            project_name=clean_project,
+            tag=clean_tag,
+            vault_root=resolved_vault,
+            vault_project_folder=vault_project_folder,
+            handoff_mode=handoff_mode,
+            handoff_bucket=handoff_bucket,
+            hub_repo=hub_repo,
+            drive_handoff_folder=drive_handoff_folder,
+            gcp_project_id=gcp_project_id,
+            notebook_id=notebook_id,
+            hygiene_scheduler=hygiene_scheduler,
+            force=force,
+            now=current_time,
+            registry_path=registry_path,
         )
 
-    current_time = now or _default_now()
-    init_res = init_project(
-        repo_dir=repo_dir,
-        project_name=clean_project,
-        tag=clean_tag,
-        vault_root=resolved_vault,
-        vault_project_folder=vault_project_folder,
-        handoff_mode=handoff_mode,
-        handoff_bucket=handoff_bucket,
-        hub_repo=hub_repo,
-        drive_handoff_folder=drive_handoff_folder,
-        gcp_project_id=gcp_project_id,
-        notebook_id=notebook_id,
-        hygiene_scheduler=hygiene_scheduler,
-        force=force,
-        now=current_time,
-        registry_path=registry_path,
-    )
-
-    handoff_dir.mkdir(parents=True, exist_ok=True)
+    dest_handoff_dir.mkdir(parents=True, exist_ok=True)
     archived_previous: str | None = None
     if target_path.exists() and target_path.read_text(encoding="utf-8") != parsed["content"]:
         archive_dest = _safe_archive_path(init_res.handoff_old_dir, promoted_name, current_time)

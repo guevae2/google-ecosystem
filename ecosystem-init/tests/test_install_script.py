@@ -109,6 +109,47 @@ def test_install_copy_mode_copies_managed_skills_cleanly(tmp_path: Path) -> None
         assert (dst / "SKILL.md").read_text(encoding="utf-8") == (
             repo_root / "skills" / name / "SKILL.md"
         ).read_text(encoding="utf-8")
+
+
+def test_install_auto_handoff_defaults_to_none_and_supports_opt_in_mode1(
+    tmp_path: Path, capsys
+) -> None:
+    install = _load_install_module()
+    repo_root = Path(__file__).resolve().parents[2]
+    skills_dir = tmp_path / "skills-default"
+
+    rc_default = install.main(
+        [
+            "--dry-run",
+            "--skip-sync",
+            "--repo-root",
+            str(repo_root),
+            "--skills-dir",
+            str(skills_dir),
+        ]
+    )
+    assert rc_default == 0
+    out_default = capsys.readouterr().out
+    assert "Auto-Handoff (mode" not in out_default
+
+    rc_mode1 = install.main(
+        [
+            "--dry-run",
+            "--skip-sync",
+            "--auto-handoff",
+            "mode1",
+            "--schedule-target",
+            "systemd",
+            "--repo-root",
+            str(repo_root),
+            "--skills-dir",
+            str(tmp_path / "skills-mode1"),
+        ]
+    )
+    assert rc_mode1 == 0
+    out_mode1 = capsys.readouterr().out
+    assert "Auto-Handoff (mode1, wake=none)" in out_mode1
+    assert "--target systemd --wake none" in out_mode1
     assert not (skills_dir / "ecosystem-planner").exists()
 
 
@@ -162,3 +203,44 @@ def test_install_falls_back_to_copy_when_symlink_raises_oserror(
         assert (dst / "SKILL.md").read_text(encoding="utf-8") == (
             repo_root / "skills" / name / "SKILL.md"
         ).read_text(encoding="utf-8")
+
+
+def test_install_auto_handoff_defaults_to_none_and_supports_opt_in_mode1(
+    tmp_path: Path, capsys
+) -> None:
+    install = _load_install_module()
+    repo_root = Path(__file__).resolve().parents[2]
+    skills_dir = tmp_path / "skills-default"
+
+    rc_default = install.main(
+        [
+            "--dry-run",
+            "--skip-sync",
+            "--repo-root",
+            str(repo_root),
+            "--skills-dir",
+            str(skills_dir),
+        ]
+    )
+    assert rc_default == 0
+    out_default = capsys.readouterr().out
+    assert "Auto-Handoff (mode" not in out_default
+
+    rc_mode1 = install.main(
+        [
+            "--dry-run",
+            "--skip-sync",
+            "--auto-handoff",
+            "mode1",
+            "--schedule-target",
+            "systemd",
+            "--repo-root",
+            str(repo_root),
+            "--skills-dir",
+            str(tmp_path / "skills-mode1"),
+        ]
+    )
+    assert rc_mode1 == 0
+    out_mode1 = capsys.readouterr().out
+    assert "Auto-Handoff (mode1, wake=none)" in out_mode1
+    assert "--target systemd --wake none" in out_mode1

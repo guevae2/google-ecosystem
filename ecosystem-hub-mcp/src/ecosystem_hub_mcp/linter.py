@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone, tzinfo
 import json
 import math
 import os
+from pathlib import Path
 import re
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -56,6 +57,39 @@ MARKDOWN_LINK_TARGET_RE = re.compile(r"\]\((?:file|https?)://[^)]+\)")
 
 NoteStatus = Literal["draft", "approved", "implemented"]
 ALLOWED_STATUSES = {"draft", "approved", "implemented"}
+
+VALID_HANDLERS = frozenset({"antigravity", "bcb", "manual"})
+VALID_RUNNERS = frozenset({"local", "cloud"})
+BOT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+NON_EXECUTABLE_INBOX_STATUSES = frozenset(
+    {
+        "draft",
+        "claimed",
+        "processing",
+        "completed",
+        "failed",
+        "quarantined",
+        "stuck",
+        "implemented",
+    }
+)
+LOOP_GUARD_FIELDS = (
+    "bot_execution_id",
+    "claim_execution_id",
+    "x_bot_execution_id",
+    "x-bot-execution-id",
+)
+INBOX_HUB_BASENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]*\.md$")
+UNICODE_LINE_SEP_RE = re.compile(r"[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
+ROUTING_CHECK_FIELDS = (
+    "project_slug",
+    "status",
+    "handler",
+    "target_bot",
+    "runner",
+    "executor_preference",
+    "task_id",
+)
 
 
 class LintError(ValueError):
@@ -497,3 +531,190 @@ def should_create_notebook_source(
         if existing_title == target:
             return False
     return True
+
+
+def classify_inbox_consumer(fields: dict[str, str] | None) -> str:
+    """Classify an inbox plan's owning consumer for zero-collision shared polling.
+
+    Returns one of: ``"skip_loop"``, ``"bcb"``, ``"manual"``, or ``"antigravity"``.
+    """
+    norm = {
+        str(k).strip().lower(): str(v).strip()
+        for k, v in (fields or {}).items()
+        if str(k).strip()
+    }
+    for loop_key in LOOP_GUARD_FIELDS:
+        if norm.get(loop_key):
+            return "skip_loop"
+
+    handler = norm.get("handler", "").lower()
+    target_bot = norm.get("target_bot", "")
+    if handler == "bcb" or (target_bot and handler != "antigravity"):
+        return "bcb"
+    if handler == "manual":
+        return "manual"
+    return "antigravity"
+
+
+def _read_hub_utf8(path: Path, rel: str, errors: list[str]) -> str | None:
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        errors.append(f"{rel}: unreadable file ({exc}).")
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        errors.append(f"{rel}: invalid UTF-8 encoding ({exc}).")
+        return None
+
+
+def _validate_hub_inbox_file(path: Path, slug: str, rel: str, errors: list[str]) -> None:
+    if not INBOX_HUB_BASENAME_RE.fullmatch(path.name) or not DATETIME_SUFFIX_RE.search(path.stem):
+        errors.append(
+            f"{rel}: inbox filename must use lowercase '.md', start alphanumeric, and end with '-YYYYMMDD-HHMM.md' (or '-YYYYMMDD-HHMM-NN.md')."
+        )
+        return
+
+    text = _read_hub_utf8(path, rel, errors)
+    if text is None:
+        return
+
+    try:
+        validate_content(text)
+    except LintError as exc:
+        errors.append(f"{rel}: {exc}")
+
+    fm_match = FRONTMATTER_RE.match(text)
+    if not fm_match:
+        errors.append(f"{rel}: missing required YAML frontmatter block.")
+        return
+
+    if UNICODE_LINE_SEP_RE.search(fm_match.group(1)):
+        errors.append(f"{rel}: disallowed Unicode line/paragraph separator in frontmatter.")
+
+    raw_fields = parse_frontmatter_fields(text)
+    norm = {k.strip().lower(): v for k, v in raw_fields.items()}
+    for key in ROUTING_CHECK_FIELDS:
+        if key in norm and LINE_SEP_RE.search(norm[key]):
+            errors.append(f"{rel}: control line break in routing field '{key}'.")
+
+    file_slug = norm.get("project_slug", "").strip()
+    if not file_slug:
+        errors.append(f"{rel}: frontmatter missing required 'project_slug'.")
+    elif file_slug != slug:
+        errors.append(f"{rel}: frontmatter project_slug '{file_slug}' != folder '{slug}'.")
+
+    handler = norm.get("handler", "").strip().lower()
+    if handler and handler not in VALID_HANDLERS:
+        errors.append(f"{rel}: invalid handler '{handler}'.")
+
+    target_bot = norm.get("target_bot", "").strip()
+    if target_bot and not BOT_NAME_RE.fullmatch(target_bot):
+        errors.append(f"{rel}: invalid target_bot '{target_bot}'.")
+
+    for runner_key in ("runner", "executor_preference"):
+        runner_val = norm.get(runner_key, "").strip().lower()
+        if runner_val and runner_val not in VALID_RUNNERS:
+            errors.append(f"{rel}: invalid {runner_key} '{runner_val}'.")
+
+    task_id = norm.get("task_id", "").strip()
+    if task_id and (len(task_id) > 128 or any(ch.isspace() for ch in task_id)):
+        errors.append(f"{rel}: invalid task_id (must be <= 128 chars with no whitespace).")
+
+    status = norm.get("status", "").strip().lower()
+    valid_statuses = ALLOWED_STATUSES | NON_EXECUTABLE_INBOX_STATUSES
+    if status and status not in valid_statuses:
+        errors.append(f"{rel}: invalid status '{status}'.")
+
+
+def _validate_hub_snapshot_file(path: Path, slug: str, rel: str, errors: list[str]) -> None:
+    text = _read_hub_utf8(path, rel, errors)
+    if text is None:
+        return
+    try:
+        validate_snapshot_content(text)
+    except LintError as exc:
+        errors.append(f"{rel}: {exc}")
+        return
+    norm = {k.strip().lower(): v for k, v in parse_frontmatter_fields(text).items()}
+    snap_slug = norm.get("project_slug", "").strip()
+    if snap_slug and snap_slug != slug:
+        errors.append(f"{rel}: frontmatter project_slug '{snap_slug}' != folder '{slug}'.")
+
+
+def _validate_hub_run_file(path: Path, slug: str, rel: str, errors: list[str]) -> None:
+    try:
+        validate_run_filename(path.name)
+    except LintError as exc:
+        errors.append(f"{rel}: {exc}")
+        return
+    try:
+        raw_bytes = path.read_bytes()
+    except OSError as exc:
+        errors.append(f"{rel}: unreadable file ({exc}).")
+        return
+    if len(raw_bytes) > MAX_RUN_CARD_BYTES:
+        errors.append(
+            f"{rel}: exceeds maximum size of {MAX_RUN_CARD_BYTES} bytes (got {len(raw_bytes)} bytes)."
+        )
+        return
+    try:
+        payload = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        errors.append(f"{rel}: invalid JSON run card ({exc}).")
+        return
+    try:
+        validate_run_card(payload)
+    except LintError as exc:
+        errors.append(f"{rel}: {exc}")
+        return
+    explicit_slug = payload.get("project_slug")
+    if isinstance(explicit_slug, str) and explicit_slug.strip() and explicit_slug.strip() != slug:
+        errors.append(f"{rel}: project_slug '{explicit_slug.strip()}' != folder '{slug}'.")
+
+
+def validate_hub_tree(hub_root: str | Path) -> dict[str, Any]:
+    """Read-only lint check for private Hub `projects/<slug>/{inbox,snapshot.md,runs}` trees."""
+    root = Path(hub_root)
+    projects_dir = root / "projects"
+    checked = {"inbox": 0, "snapshots": 0, "runs": 0}
+    errors: list[str] = []
+
+    if not projects_dir.is_dir():
+        return {
+            "ok": False,
+            "checked": checked,
+            "errors": ["Missing 'projects/' directory in hub root."],
+        }
+
+    for proj_dir in sorted(projects_dir.iterdir(), key=lambda p: p.name):
+        if not proj_dir.is_dir():
+            continue
+        slug = proj_dir.name
+        if slug == "old" or not SLUG_RE.fullmatch(slug):
+            errors.append(f"projects/{slug}: invalid project directory slug.")
+            continue
+
+        inbox_dir = proj_dir / "inbox"
+        if inbox_dir.is_dir():
+            for plan_path in sorted(inbox_dir.iterdir(), key=lambda p: p.name):
+                if plan_path.is_dir() or plan_path.name == ".gitkeep":
+                    continue
+                checked["inbox"] += 1
+                _validate_hub_inbox_file(plan_path, slug, f"projects/{slug}/inbox/{plan_path.name}", errors)
+
+        snap_path = proj_dir / "snapshot.md"
+        if snap_path.is_file():
+            checked["snapshots"] += 1
+            _validate_hub_snapshot_file(snap_path, slug, f"projects/{slug}/snapshot.md", errors)
+
+        runs_dir = proj_dir / "runs"
+        if runs_dir.is_dir():
+            for run_path in sorted(runs_dir.iterdir(), key=lambda p: p.name):
+                if run_path.is_dir() or run_path.name == ".gitkeep":
+                    continue
+                checked["runs"] += 1
+                _validate_hub_run_file(run_path, slug, f"projects/{slug}/runs/{run_path.name}", errors)
+
+    return {"ok": len(errors) == 0, "checked": checked, "errors": errors}

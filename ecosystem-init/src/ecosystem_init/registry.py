@@ -49,6 +49,39 @@ def slugify_project(name: str) -> str:
     return slug
 
 
+def derive_project_tag(project_name: str) -> str:
+    """Deterministically derive a 2-5 uppercase ASCII letter tag from project initials."""
+    clean = _validate_safe_text(project_name, "project_name")
+    tokens = re.findall(r"[A-Za-z0-9]+", clean)
+    words = [chunk for tok in tokens if (chunk := re.sub(r"[^A-Za-z]", "", tok).upper())]
+    if len(words) >= 2:
+        tag = "".join(w[0] for w in words[:4])
+    elif len(words) == 1 and len(words[0]) >= 2:
+        tag = words[0][:3] if len(words[0]) >= 3 else words[0][:2]
+    else:
+        tag = ("".join(words) + "PR")[:2]
+    if not TAG_RE.fullmatch(tag):
+        raise RegistryError(f"Unable to derive a valid 2-5 letter tag from '{project_name}'.")
+    return tag
+
+
+def _resolve_plain_handoff_dir(repo_dir: Path, handoff_dir: str | Path | None = None) -> Path:
+    """Resolve plain-folder handoff directory (default `<repo>/.handoff`) without creating files."""
+    if handoff_dir is None or (isinstance(handoff_dir, str) and not handoff_dir.strip()):
+        resolved = (repo_dir / ".handoff").resolve()
+    else:
+        raw = str(handoff_dir)
+        if "\x00" in raw or LINE_SEP_RE.search(raw):
+            raise RegistryError("handoff_dir must not contain NUL bytes or line breaks.")
+        candidate = Path(handoff_dir).expanduser()
+        if not candidate.is_absolute():
+            candidate = repo_dir / candidate
+        resolved = candidate.resolve()
+    if (resolved.exists() or resolved.is_symlink()) and not resolved.is_dir():
+        raise RegistryError(f"Handoff directory path exists and is not a directory: {resolved}")
+    return resolved
+
+
 def load_registry(path: str | Path | None = None) -> dict[str, Any]:
     """Load `projects.json` or return an empty v1 structure if not yet created."""
     reg_path = default_registry_path(path)
@@ -150,8 +183,10 @@ def _build_project_record(
     project_name: str,
     tag: str,
     repo_dir: str | Path,
-    vault_root: str | Path,
-    vault_project_dir: str | Path,
+    vault_root: str | Path | None = None,
+    vault_project_dir: str | Path | None = None,
+    obsidian_enabled: bool = True,
+    handoff_dir: str | Path | None = None,
     handoff_mode: str | None = None,
     hub_repo: str | None = None,
     notebook_id: str | None = None,
@@ -166,15 +201,32 @@ def _build_project_record(
         handoff_mode, hub_repo, require_mode=False
     )
 
+    resolved_repo = Path(repo_dir).expanduser().resolve()
+    if obsidian_enabled:
+        if vault_root is None or vault_project_dir is None:
+            raise RegistryError("vault_root and vault_project_dir are required when obsidian_enabled=True.")
+        vault_val: str | None = str(Path(vault_root).expanduser().resolve())
+        folder_val: str | None = str(Path(vault_project_dir).expanduser().resolve())
+        handoff_dir_val: str | None = None
+    else:
+        if handoff_dir is None:
+            raise RegistryError("handoff_dir is required when obsidian_enabled=False.")
+        vault_val = None
+        folder_val = None
+        handoff_dir_val = str(Path(handoff_dir).expanduser().resolve())
+
     record: dict[str, Any] = {
         "project": clean_project,
         "tag": clean_tag,
-        "repo": str(Path(repo_dir).expanduser().resolve()),
-        "vault": str(Path(vault_root).expanduser().resolve()),
-        "folder": str(Path(vault_project_dir).expanduser().resolve()),
+        "repo": str(resolved_repo),
+        "obsidian_enabled": bool(obsidian_enabled),
+        "vault": vault_val,
+        "folder": folder_val,
         "notebook_id": notebook_id,
         "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    if handoff_dir_val is not None:
+        record["handoff_dir"] = handoff_dir_val
     if clean_mode:
         record["handoff_mode"] = clean_mode
     if clean_hub_repo:
@@ -190,8 +242,10 @@ def upsert_project_entry(
     project_name: str,
     tag: str,
     repo_dir: str | Path,
-    vault_root: str | Path,
-    vault_project_dir: str | Path,
+    vault_root: str | Path | None = None,
+    vault_project_dir: str | Path | None = None,
+    obsidian_enabled: bool = True,
+    handoff_dir: str | Path | None = None,
     handoff_mode: str | None = None,
     hub_repo: str | None = None,
     notebook_id: str | None = None,
@@ -208,6 +262,8 @@ def upsert_project_entry(
         repo_dir=repo_dir,
         vault_root=vault_root,
         vault_project_dir=vault_project_dir,
+        obsidian_enabled=obsidian_enabled,
+        handoff_dir=handoff_dir,
         handoff_mode=handoff_mode,
         hub_repo=hub_repo,
         notebook_id=notebook_id,
@@ -287,19 +343,35 @@ def scan_repos_into_registry(
             if not isinstance(raw_project, str):
                 raise RegistryError("project_name must be a string.")
             project_name = _validate_safe_text(raw_project, "project_name")
-            tag = str(manifest.get("tag", "")).strip().upper()
-            vault_root = str(manifest.get("vault_root", "")).strip()
-            vault_folder = str(manifest.get("vault_project_folder", "")).strip()
-            if not (project_name and tag and vault_root and vault_folder):
-                raise RegistryError("Missing required manifest fields.")
-
-            slug = slugify_project(project_name)
-            resolved_vault, vault_project_dir = _resolve_vault_project_folder(
-                vault_root,
-                vault_folder,
-                require_exists=True,
+            tag_raw = str(manifest.get("tag", "") or "").strip().upper()
+            is_no_obsidian = (
+                manifest.get("obsidian_enabled") is False
+                or (not manifest.get("vault_root") and bool(manifest.get("handoff_dir")))
             )
             resolved_walk_repo = Path(walk_root).expanduser().resolve()
+            slug = slugify_project(project_name)
+
+            if is_no_obsidian:
+                tag = tag_raw or derive_project_tag(project_name)
+                if not TAG_RE.fullmatch(tag):
+                    raise RegistryError("Manifest tag must match ^[A-Z]{2,5}$.")
+                raw_handoff_dir = manifest.get("handoff_dir")
+                resolved_handoff = _resolve_plain_handoff_dir(resolved_walk_repo, raw_handoff_dir)
+                resolved_vault = None
+                vault_project_dir = None
+            else:
+                tag = tag_raw
+                vault_root = str(manifest.get("vault_root", "") or "").strip()
+                vault_folder = str(manifest.get("vault_project_folder", "") or "").strip()
+                if not (project_name and tag and vault_root and vault_folder):
+                    raise RegistryError("Missing required manifest fields.")
+                resolved_vault, vault_project_dir = _resolve_vault_project_folder(
+                    vault_root,
+                    vault_folder,
+                    require_exists=True,
+                )
+                resolved_handoff = None
+
             existing_entry = load_registry(reg_path)["projects"].get(slug)
             if isinstance(existing_entry, dict):
                 existing_repo = str(existing_entry.get("repo", "")).strip()
@@ -329,6 +401,8 @@ def scan_repos_into_registry(
                 repo_dir=resolved_walk_repo,
                 vault_root=resolved_vault,
                 vault_project_dir=vault_project_dir,
+                obsidian_enabled=not is_no_obsidian,
+                handoff_dir=resolved_handoff,
                 handoff_mode=clean_mode if clean_hub or (clean_mode and clean_mode != "1B") else None,
                 hub_repo=clean_hub,
                 notebook_id=clean_notebook,
@@ -348,23 +422,21 @@ def scan_repos_into_registry(
 def register_existing_project(
     *,
     project_name: str,
-    tag: str,
+    tag: str | None = None,
     repo_dir: str | Path,
-    vault_root: str | Path,
+    vault_root: str | Path | None = None,
     vault_project_folder: str | None = None,
+    no_obsidian: bool = False,
+    handoff_dir: str | Path | None = None,
     aliases: list[str] | tuple[str, ...] = (),
     handoff_mode: str | None = None,
     hub_repo: str | None = None,
     notebook_id: str | None = None,
     registry_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Validate and register an existing live repo + Obsidian folder without touching either."""
+    """Validate and register an existing live repo + Obsidian or plain handoff folder without touching either."""
     clean_project = _validate_safe_text(project_name, "project_name")
     canonical_slug = slugify_project(clean_project)
-
-    clean_tag = tag.strip().upper() if isinstance(tag, str) else ""
-    if not TAG_RE.fullmatch(clean_tag):
-        raise RegistryError("tag must match ^[A-Z]{2,5}$.")
 
     clean_mode, clean_hub_repo = _validate_handoff_config(
         handoff_mode, hub_repo, require_mode=False
@@ -374,12 +446,30 @@ def register_existing_project(
     if not resolved_repo.is_dir():
         raise RegistryError(f"Repository directory does not exist: {resolved_repo}")
 
-    resolved_vault, vault_project_dir = _resolve_vault_project_folder(
-        vault_root,
-        vault_project_folder,
-        default_name=clean_project,
-        require_exists=True,
-    )
+    if no_obsidian:
+        if vault_root is not None or vault_project_folder is not None:
+            raise RegistryError("Cannot combine no_obsidian=True with vault_root or vault_project_folder.")
+        clean_tag = tag.strip().upper() if isinstance(tag, str) and tag.strip() else derive_project_tag(clean_project)
+        if not TAG_RE.fullmatch(clean_tag):
+            raise RegistryError("tag must match ^[A-Z]{2,5}$.")
+        resolved_handoff = _resolve_plain_handoff_dir(resolved_repo, handoff_dir)
+        resolved_vault = None
+        vault_project_dir = None
+    else:
+        if handoff_dir is not None:
+            raise RegistryError("handoff_dir is only supported when no_obsidian=True.")
+        clean_tag = tag.strip().upper() if isinstance(tag, str) else ""
+        if not TAG_RE.fullmatch(clean_tag):
+            raise RegistryError("tag must match ^[A-Z]{2,5}$.")
+        if vault_root is None:
+            raise RegistryError("vault_root is required unless no_obsidian=True.")
+        resolved_vault, vault_project_dir = _resolve_vault_project_folder(
+            vault_root,
+            vault_project_folder,
+            default_name=clean_project,
+            require_exists=True,
+        )
+        resolved_handoff = None
 
     # Validate every alias cleanly before writing anything to projects.json.
     entries_to_register: list[tuple[str, str]] = [(canonical_slug, clean_project)]
@@ -405,6 +495,8 @@ def register_existing_project(
             repo_dir=resolved_repo,
             vault_root=resolved_vault,
             vault_project_dir=vault_project_dir,
+            obsidian_enabled=not no_obsidian,
+            handoff_dir=resolved_handoff,
             handoff_mode=clean_mode,
             hub_repo=clean_hub_repo,
             notebook_id=clean_notebook,
@@ -417,8 +509,10 @@ def register_existing_project(
         "registered_slugs": [slug for slug, _name in entries_to_register],
         "tag": clean_tag,
         "repo": str(resolved_repo),
-        "vault": str(resolved_vault),
-        "folder": str(vault_project_dir),
+        "obsidian_enabled": not no_obsidian,
+        "vault": str(resolved_vault) if resolved_vault else None,
+        "folder": str(vault_project_dir) if vault_project_dir else None,
+        "handoff_dir": str(resolved_handoff) if resolved_handoff else None,
         "handoff_mode": clean_mode,
         "hub_repo": clean_hub_repo,
         "notebook_id": clean_notebook,

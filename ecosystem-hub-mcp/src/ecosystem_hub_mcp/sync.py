@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,17 +18,23 @@ from .linter import (
     FRONTMATTER_RE,
     LintError,
     MAX_RUN_CARD_BYTES,
+    classify_inbox_consumer,
     ensure_snapshot_frontmatter,
     parse_frontmatter_fields,
     slugify_segment,
     validate_content,
     validate_filename,
+    validate_hub_tree,
     validate_inbox_filename,
     validate_run_card,
     validate_snapshot_content,
     validate_tag,
 )
-from .git_backends import GitHubRepoBackend, HFDatasetBackend
+from .git_backends import (
+    ConcurrentArchiveConflictError,
+    GitHubRepoBackend,
+    HFDatasetBackend,
+)
 from .storage import GCSBackend, LocalFilesystemBackend, StorageBackend
 
 
@@ -96,13 +103,49 @@ def _resolve_registry_entry(
         tag = validate_tag(str(entry.get("tag", "")))
     except LintError:
         return None
-    folder = str(entry.get("folder", "")).strip()
-    vault = str(entry.get("vault", "")).strip()
-    if not tag or not folder or not vault:
+    if not tag:
+        return None
+
+    vault = str(entry.get("vault") or "").strip()
+    raw_handoff_dir = str(entry.get("handoff_dir") or "").strip()
+    is_no_obsidian = (entry.get("obsidian_enabled") is False) or (not vault and bool(raw_handoff_dir))
+
+    if is_no_obsidian:
+        repo = str(entry.get("repo") or "").strip()
+        if not repo:
+            return None
+        resolved_repo = os.path.realpath(os.path.expanduser(repo))
+        if not os.path.isdir(resolved_repo):
+            return None
+        if raw_handoff_dir:
+            expanded_hd = os.path.expanduser(raw_handoff_dir)
+            resolved_hd = (
+                os.path.realpath(expanded_hd)
+                if os.path.isabs(expanded_hd)
+                else os.path.realpath(os.path.join(resolved_repo, expanded_hd))
+            )
+        else:
+            resolved_hd = os.path.realpath(os.path.join(resolved_repo, ".handoff"))
+        if (os.path.exists(resolved_hd) or os.path.islink(resolved_hd)) and not os.path.isdir(resolved_hd):
+            return None
+        return {
+            **entry,
+            "tag": tag,
+            "obsidian_enabled": False,
+            "resolved_handoff_dir": resolved_hd,
+        }
+
+    folder = str(entry.get("folder") or "").strip()
+    if not folder or not vault:
         return None
     if not (os.path.isdir(folder) and os.path.isdir(vault)):
         return None
-    return {**entry, "tag": tag}
+    return {
+        **entry,
+        "tag": tag,
+        "obsidian_enabled": True,
+        "resolved_handoff_dir": os.path.realpath(os.path.join(vault, "_Handoff")),
+    }
 
 
 def sync_gcs_to_local(
@@ -114,6 +157,8 @@ def sync_gcs_to_local(
     dry_run: bool = False,
     include_inbox: bool = False,
     registry_path: str | None = None,
+    consumer: str = "antigravity",
+    prelisted_inbox: list[str] | None = None,
 ) -> dict[str, list]:
     """Pull notes from remote GCS backend, optionally auto-tagging `_Inbox/` via registry."""
     normalized_filter = status_filter.strip().lower()
@@ -168,12 +213,35 @@ def sync_gcs_to_local(
     result["inbox_auto_tagged"] = []
     result["inbox_archived"] = []
     result["unmatched_projects"] = []
+    result["skipped_delegated"] = []
+    result["skipped_concurrent"] = []
+    result["landed_details"] = []
+    touched_plain_dirs: list[str] = []
 
     registry = load_project_registry(registry_path)
-    for inbox_name in gcs_backend.list_inbox_plans():
+    inbox_candidates = (
+        list(prelisted_inbox) if prelisted_inbox is not None else gcs_backend.list_inbox_plans()
+    )
+    for inbox_name in inbox_candidates:
         try:
             proj_slug, title_slug = validate_inbox_filename(inbox_name)
             content = gcs_backend.read_inbox_plan(inbox_name)
+        except FileNotFoundError as exc:
+            result["skipped_concurrent"].append({"filename": f"_Inbox/{inbox_name}", "reason": str(exc)})
+            continue
+        except LintError as exc:
+            result["rejected"].append({"filename": f"_Inbox/{inbox_name}", "reason": str(exc)})
+            continue
+
+        fm_fields = parse_frontmatter_fields(content)
+        owner = classify_inbox_consumer(fm_fields)
+        if owner != consumer:
+            result["skipped_delegated"].append(
+                {"filename": f"_Inbox/{inbox_name}", "consumer": owner}
+            )
+            continue
+
+        try:
             validate_content(content)
         except LintError as exc:
             result["rejected"].append({"filename": f"_Inbox/{inbox_name}", "reason": str(exc)})
@@ -186,7 +254,6 @@ def sync_gcs_to_local(
             )
             continue
 
-        fm_fields = parse_frontmatter_fields(content)
         project_display = fm_fields.get("project", proj_slug)
         matched = _resolve_registry_entry(registry, proj_slug, project_display)
         if matched is None:
@@ -195,7 +262,7 @@ def sync_gcs_to_local(
                     "filename": f"_Inbox/{inbox_name}",
                     "project_slug": proj_slug,
                     "project": project_display,
-                    "hint": "Run ecosystem-init --from-inbox <plan_file> --tag <TAG> --vault <VAULT>",
+                    "hint": "Run ecosystem-init --from-inbox <plan_file> --tag <TAG> --vault <VAULT> (or --no-obsidian)",
                 }
             )
             continue
@@ -204,10 +271,14 @@ def sync_gcs_to_local(
         if tag_filter and matched_tag != tag_filter:
             continue
 
+        obsidian_enabled = bool(matched.get("obsidian_enabled", True))
         target_name = validate_filename(f"{matched_tag} plan - {title_slug}.md")
-        matched_handoff_dir = os.path.realpath(os.path.join(matched["vault"], "_Handoff"))
+        matched_handoff_dir = matched["resolved_handoff_dir"]
         if not dry_run and matched_handoff_dir not in touched_handoff_dirs:
             touched_handoff_dirs.append(matched_handoff_dir)
+        if not dry_run and not obsidian_enabled and matched_handoff_dir not in touched_plain_dirs:
+            touched_plain_dirs.append(matched_handoff_dir)
+
         if matched_handoff_dir == local_backend.root_dir:
             target_backend: LocalFilesystemBackend | None = local_backend
         elif dry_run:
@@ -228,21 +299,41 @@ def sync_gcs_to_local(
             else:
                 existing_local = None
 
+        changed_local = existing_local != content
         if not dry_run:
             assert target_backend is not None
-            if existing_local is not None and existing_local != content:
+            if existing_local is not None and changed_local:
                 archived_local = target_backend.archive_note(target_name)
                 result["archived_previous"].append(archived_local)
-            if existing_local != content:
+            if changed_local:
                 target_backend.save_note(target_name, content)
-            archived_remote = gcs_backend.archive_inbox_plan(inbox_name)
+            try:
+                archived_remote = gcs_backend.archive_inbox_plan(inbox_name)
+            except ConcurrentArchiveConflictError as exc:
+                result["skipped_concurrent"].append({"filename": f"_Inbox/{inbox_name}", "reason": str(exc)})
+                continue
             result["inbox_archived"].append(archived_remote)
 
         result["inbox_auto_tagged"].append(
             {"from": f"_Inbox/{inbox_name}", "to": target_name, "tag": matched_tag}
         )
+        result["landed_details"].append(
+            {
+                "from": f"_Inbox/{inbox_name}",
+                "to": target_name,
+                "tag": matched_tag,
+                "project_slug": proj_slug,
+                "dest_dir": matched_handoff_dir,
+                "path": os.path.join(matched_handoff_dir, target_name),
+                "repo": str(matched.get("repo") or ""),
+                "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+                "changed": changed_local,
+                "obsidian_enabled": obsidian_enabled,
+            }
+        )
 
     result["touched_handoff_dirs"] = touched_handoff_dirs
+    result["touched_plain_dirs"] = touched_plain_dirs
     return result
 
 
@@ -344,9 +435,33 @@ def _find_ecosystem_check_bin() -> str | None:
     return None
 
 
-def run_vault_doc_check(dest_dir: str, script_path: str = DEFAULT_DOC_CHECK_SCRIPT) -> tuple[int, str]:
+def run_vault_doc_check(
+    dest_dir: str,
+    script_path: str = DEFAULT_DOC_CHECK_SCRIPT,
+    *,
+    plain_folder: bool = False,
+) -> tuple[int, str]:
     """Run VAULT_DOC_CHECK_SCRIPT or portable ecosystem-check against dest_dir (fail-closed)."""
     real_dest = os.path.realpath(dest_dir)
+    if plain_folder:
+        ecosystem_check_bin = _find_ecosystem_check_bin()
+        if ecosystem_check_bin:
+            proc = subprocess.run(
+                [ecosystem_check_bin, "--plain-folder", real_dest],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            output = (proc.stdout or proc.stderr or "").strip()
+            if proc.returncode != 0 or "NEEDS A LOOK" in output:
+                return 1, output or "ecosystem-check --plain-folder failed."
+            return 0, output
+        return (
+            1,
+            "Plain-folder check failed: ecosystem-check was not found "
+            "(run scripts/install.py or install ecosystem-init).",
+        )
+
     if script_path and os.path.isfile(script_path):
         proc = subprocess.run(
             [
@@ -386,6 +501,113 @@ def run_vault_doc_check(dest_dir: str, script_path: str = DEFAULT_DOC_CHECK_SCRI
         "Doc check failed: neither VAULT_DOC_CHECK_SCRIPT nor ecosystem-check was found "
         "(run scripts/install.py or install ecosystem-init).",
     )
+
+
+def list_remote_inbox(
+    remote_backend: StorageBackend,
+    *,
+    project_slug: str | None = None,
+    status_filter: str = "all",
+    consumer_filter: str = "all",
+) -> list[dict[str, Any]]:
+    """Read-only listing of remote Hub inbox items with frontmatter status & consumer classification."""
+    norm_status = status_filter.strip().lower()
+    norm_consumer = consumer_filter.strip().lower()
+    target_slug = slugify_segment(project_slug, "project_slug") if project_slug else None
+    items: list[dict[str, Any]] = []
+
+    raw_names = (
+        remote_backend.list_inbox_plans(target_slug)
+        if hasattr(remote_backend, "_list_repo_files") and target_slug
+        else remote_backend.list_inbox_plans()
+    )
+    for inbox_name in raw_names:
+        try:
+            slug, _title_slug = validate_inbox_filename(inbox_name)
+            if target_slug and slug != target_slug:
+                continue
+            content = remote_backend.read_inbox_plan(inbox_name)
+        except (LintError, FileNotFoundError):
+            continue
+        fm = parse_frontmatter_fields(content)
+        fm_lc = {k.strip().lower(): v for k, v in fm.items()}
+        status_val = fm_lc.get("status", "").strip().lower() or "missing"
+        consumer_val = classify_inbox_consumer(fm_lc)
+        if norm_status != "all" and status_val != norm_status:
+            continue
+        if norm_consumer != "all" and consumer_val != norm_consumer:
+            continue
+        items.append(
+            {
+                "filename": inbox_name,
+                "project_slug": slug,
+                "project": fm_lc.get("project", slug),
+                "title": fm_lc.get("title", ""),
+                "status": status_val,
+                "consumer": consumer_val,
+                "target_bot": fm_lc.get("target_bot", ""),
+                "runner": fm_lc.get("runner", ""),
+                "updated": fm_lc.get("updated", ""),
+            }
+        )
+    return items
+
+
+def read_remote_inbox(
+    remote_backend: StorageBackend,
+    *,
+    project_slug: str,
+    filename: str | None = None,
+    latest: bool = False,
+) -> dict[str, Any]:
+    """Read-only fetch of one Hub inbox Markdown file by name or `--latest`."""
+    valid_slug = slugify_segment(project_slug, "project_slug")
+    candidates = [
+        name
+        for name in remote_backend.list_inbox_plans()
+        if validate_inbox_filename(name)[0] == valid_slug
+    ]
+    if not candidates:
+        raise FileNotFoundError(f"No inbox plans found for project '{valid_slug}'.")
+
+    chosen: str | None = None
+    if filename:
+        raw_req = filename.strip()
+        if raw_req in candidates:
+            chosen = raw_req
+        else:
+            req_stem = Path(raw_req).stem.lower()
+            for cand in candidates:
+                _s, cand_title = validate_inbox_filename(cand)
+                if cand_title == req_stem or cand.endswith(f"__{req_stem}.md"):
+                    chosen = cand
+                    break
+            if chosen is None and hasattr(remote_backend, "_inbox_paths"):
+                for cand, remote_path in remote_backend._inbox_paths.items():
+                    if validate_inbox_filename(cand)[0] == valid_slug and remote_path.rsplit("/", 1)[-1] == raw_req:
+                        chosen = cand
+                        break
+        if chosen is None:
+            raise FileNotFoundError(f"Inbox plan '{filename}' not found for project '{valid_slug}'.")
+    elif latest:
+        # Sort by embedded -YYYYMMDD-HHMM(-SS) suffix descending, fallback to name descending.
+        def _sort_key(cand: str) -> tuple[str, str]:
+            m = re.search(r"-(\d{8}-\d{4}(?:-\d{2})?)\.md$", cand)
+            return (m.group(1) if m else "", cand)
+
+        chosen = sorted(candidates, key=_sort_key, reverse=True)[0]
+    else:
+        raise ValueError("Specify either --file <name> or --latest.")
+
+    content = remote_backend.read_inbox_plan(chosen)
+    fm = parse_frontmatter_fields(content)
+    return {
+        "filename": chosen,
+        "project_slug": valid_slug,
+        "consumer": classify_inbox_consumer(fm),
+        "frontmatter": fm,
+        "content": content,
+    }
 
 
 def _build_remote_backend(
@@ -473,7 +695,92 @@ def main(argv: list[str] | None = None) -> int:
     run_cmd.add_argument("--file", required=True, help="Path to Run Card JSON file.")
     run_cmd.add_argument("--dry-run", action="store_true", help="Validate without uploading.")
 
+    list_cmd = subparsers.add_parser("list-inbox", help="Read-only listing of remote Hub inbox items.")
+    _add_remote_flags(list_cmd)
+    list_cmd.add_argument("--prefix", default="_Handoff", help="Remote GCS prefix (default: _Handoff).")
+    list_cmd.add_argument("--project", default=None, help="Optional project slug filter.")
+    list_cmd.add_argument("--status", default="all", help="Filter status (default: all).")
+    list_cmd.add_argument(
+        "--consumer",
+        default="all",
+        choices=["all", "antigravity", "bcb", "manual", "skip_loop"],
+        help="Filter classified consumer (default: all).",
+    )
+
+    read_cmd = subparsers.add_parser("read-inbox", help="Read-only fetch of one Hub inbox item.")
+    _add_remote_flags(read_cmd)
+    read_cmd.add_argument("--prefix", default="_Handoff", help="Remote GCS prefix (default: _Handoff).")
+    read_cmd.add_argument("--project", required=True, help="Target project slug.")
+    read_cmd.add_argument("--file", default=None, help="Inbox filename or title slug.")
+    read_cmd.add_argument("--latest", action="store_true", help="Read the latest plan by datetime suffix.")
+
+    lint_cmd = subparsers.add_parser("lint-hub", help="Read-only lint check on a Hub repository working tree.")
+    lint_cmd.add_argument("--hub-root", default=".", help="Path to Hub root directory containing projects/ (default: .).")
+
+    auto_cmd = subparsers.add_parser("auto-pull", help="Zero-token cross-platform Hub poller with optional Mode 2 wake.")
+    auto_cmd.add_argument("--wake", default="none", choices=["none", "review"], help="Wake mode: none (Mode 1) or review (Mode 2).")
+    auto_cmd.add_argument("--registry", default=None, help="Override projects.json registry path.")
+    auto_cmd.add_argument("--state-dir", default=None, help="Override state directory for locks/ETags/audit JSONL.")
+    auto_cmd.add_argument("--dry-run", action="store_true", help="Check hubs without writing files or waking Antigravity.")
+    auto_cmd.add_argument("--allow-public-hub", action="store_true", help="Allow polling non-private GitHub repos (testing only).")
+
+    sched_cmd = subparsers.add_parser("render-schedule", help="Render or install cross-platform Mode 1/2 schedules.")
+    sched_cmd.add_argument(
+        "--target",
+        required=True,
+        choices=["antigravity-sidecar", "systemd", "launchd", "windows-task"],
+        help="Scheduler target platform or Antigravity sidecar.",
+    )
+    sched_cmd.add_argument("--wake", default="none", choices=["none", "review"], help="Mode 1 (none) or Mode 2 (review).")
+    sched_cmd.add_argument("--interval-minutes", type=int, default=5, help="Poll interval in minutes (1-59, default: 5).")
+    sched_cmd.add_argument("--tz", default=None, help="Override IANA timezone for sidecar CRON_TZ.")
+    sched_cmd.add_argument("--install", action="store_true", help="Write rendered files to target user directory (never auto-enables).")
+    sched_cmd.add_argument("--config-dir", default=None, help="Override Antigravity config dir (~/.gemini/config).")
+    sched_cmd.add_argument("--dry-run", action="store_true", help="Print rendered files without writing.")
+
     args = parser.parse_args(argv)
+
+    if args.command == "lint-hub":
+        lint_res = validate_hub_tree(args.hub_root)
+        print(json.dumps(lint_res, indent=2))
+        return 0 if lint_res["ok"] else 1
+
+    if args.command == "auto-pull":
+        from .auto_handoff import run_auto_pull
+
+        try:
+            auto_res = run_auto_pull(
+                wake=args.wake,
+                registry_path=args.registry,
+                state_dir=args.state_dir,
+                dry_run=args.dry_run,
+                allow_public_hub=args.allow_public_hub,
+            )
+            print(json.dumps(auto_res, indent=2))
+            return 0 if auto_res.get("ok", True) else 1
+        except (LintError, OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
+    if args.command == "render-schedule":
+        from .auto_handoff import render_auto_handoff_schedule
+
+        try:
+            sched_res = render_auto_handoff_schedule(
+                target=args.target,
+                wake=args.wake,
+                interval_minutes=args.interval_minutes,
+                tz_name=args.tz,
+                install=args.install,
+                config_dir=args.config_dir,
+                dry_run=args.dry_run,
+            )
+            print(json.dumps(sched_res, indent=2))
+            return 0
+        except (LintError, OSError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
     remote_backend = _build_remote_backend(
         parser,
         bucket=getattr(args, "bucket", None),
@@ -499,10 +806,15 @@ def main(argv: list[str] | None = None) -> int:
             )
             if args.doc_check and not args.dry_run:
                 dirs_to_check = summary.get("touched_handoff_dirs") or [args.dest]
+                plain_set = set(summary.get("touched_plain_dirs") or [])
                 checks: list[tuple[str, int, str]] = []
                 first_bad_code = 0
                 for d in dirs_to_check:
-                    code, doc_out = run_vault_doc_check(d)
+                    code, doc_out = (
+                        run_vault_doc_check(d, plain_folder=True)
+                        if d in plain_set
+                        else run_vault_doc_check(d)
+                    )
                     checks.append((d, code, doc_out))
                     if code != 0 and first_bad_code == 0:
                         first_bad_code = code
@@ -517,6 +829,30 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(summary, indent=2))
             if summary["rejected"]:
                 return 2
+            return 0
+
+        if args.command == "list-inbox":
+            items = list_remote_inbox(
+                remote_backend,
+                project_slug=args.project,
+                status_filter=args.status,
+                consumer_filter=args.consumer,
+            )
+            print(json.dumps({"items": items}, indent=2))
+            return 0
+
+        if args.command == "read-inbox":
+            try:
+                item = read_remote_inbox(
+                    remote_backend,
+                    project_slug=args.project,
+                    filename=args.file,
+                    latest=args.latest,
+                )
+            except FileNotFoundError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            print(json.dumps(item, indent=2))
             return 0
 
         if args.command == "push-snapshot":

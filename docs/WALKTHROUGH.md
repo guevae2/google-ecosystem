@@ -248,7 +248,27 @@ uv --directory "$REPO_DIR/ecosystem-init" run --python 3.12 ecosystem-hygiene \
   --dry-run --json
 ```
 
-Drop `--dry-run` when you're ready to move files, and schedule it weekly with `/schedule` or a Linux `systemd --user` timer (see [`README.md`](../README.md#weekly-cleanup)).
+Drop `--dry-run` when you're ready to move files, and schedule it weekly with `/schedule` or a Linux `systemd --user` timer (see [`README.md`](../README.md#weekly-cleanup--optional-auto-handoff-v120)).
+
+## 8. `v1.2.0` Auto-Handoff, `--no-obsidian` & Read-Only Hub CI (`$0`, Opt-In)
+
+1. **Use without Obsidian (`--no-obsidian`):**
+   ```bash
+   uv --directory "$REPO_DIR/ecosystem-init" run --python 3.12 ecosystem-init \
+     --repo /path/to/repo --project "Sample App" --no-obsidian \
+     --handoff-mode 1A-github --hub-repo "<you>/agy-handoff-hub"
+   ```
+   Plans land in `<repo>/.handoff/` (`--tag` auto-derived if omitted). Validate via `ecosystem-check --plain-folder /path/to/repo/.handoff` or skip local storage altogether using `handoff-sync list-inbox` / `read-inbox`.
+2. **Mode 1 (Quiet Auto-Pull, `0` AI tokens) vs. Mode 2 (Opt-In Review Wake):**
+   - **Preview:** `uv --directory "$REPO_DIR/ecosystem-hub-mcp" run --python 3.12 handoff-sync auto-pull --wake none --dry-run`
+   - **Render / install single global Antigravity sidecar (`hub-watcher`) or OS timer (`systemd`, `launchd`, `windows-task`):**
+     ```bash
+     python3 "$REPO_DIR/scripts/install.py" --auto-handoff mode1 --dry-run
+     # Or Mode 2 (consolidates new approved plans into 1 review-first agentapi new-conversation per repo):
+     uv --directory "$REPO_DIR/ecosystem-hub-mcp" run --python 3.12 handoff-sync render-schedule --target antigravity-sidecar --wake review --install
+     ```
+     Then enable `sidecars.hub-watcher.enabled: true` (plus `projectId` for Mode 2) in `~/.gemini/config/config.json`. `GE` skips any Hub item addressed to `handler: bcb`, `target_bot:`, or `handler: manual` cleanly.
+3. **Read-Only Hub Push Linter CI:** Copy [`docs/templates/hub-inbox-lint.yml`](templates/hub-inbox-lint.yml) to `.github/workflows/hub-inbox-lint.yml` inside your **private** Hub repo for instant `on: push` validation (`permissions: contents: read`, zero races with local pull).
 
 ## Troubleshooting
 

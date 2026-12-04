@@ -12,7 +12,7 @@ import shutil
 import sys
 from typing import Any
 
-from ecosystem_init.checker import CheckResult, check_vault_folder
+from ecosystem_init.checker import CheckResult, check_plain_handoff_dir, check_vault_folder
 
 FRONTMATTER_RE = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?", re.S)
 FRONTMATTER_LINE_SPLIT_RE = re.compile(r"\r?\n")
@@ -105,6 +105,7 @@ def run_handoff_hygiene(
     vault_root: str | Path | None = None,
     project_folder: str | Path | None = None,
     master: str = "none",
+    plain_check: bool = False,
     now: datetime | None = None,
 ) -> HygieneReport:
     """Archive implemented _Handoff notes older than max_age_days into old/ and report stale drafts."""
@@ -152,6 +153,8 @@ def run_handoff_hygiene(
             folder=folder_target,
             master=master,
         )
+    elif plain_check:
+        doc_check = check_plain_handoff_dir(folder=resolved_handoff)
 
     ok = doc_check.ok if doc_check is not None else True
     return HygieneReport(
@@ -176,6 +179,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--stale-draft-days", type=int, default=14, help="Flag draft notes older than N days (default: 14).")
     parser.add_argument("--vault", default=None, help="Optional Obsidian Vault root for doc check.")
     parser.add_argument("--project-folder", default=None, help="Optional project folder inside vault to check.")
+    parser.add_argument(
+        "--plain-check",
+        action="store_true",
+        help="Run plain-folder hygiene check on --handoff-dir (--no-obsidian mode).",
+    )
     parser.add_argument("--master", default="none", help="Optional master Record filename.")
     parser.add_argument("--dry-run", action="store_true", help="Report actions without moving files.")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
@@ -183,7 +191,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.plain_check and args.vault:
+        parser.error("--plain-check cannot be combined with --vault.")
     report = run_handoff_hygiene(
         handoff_dir=args.handoff_dir,
         max_age_days=args.max_age_days,
@@ -192,6 +203,7 @@ def main(argv: list[str] | None = None) -> int:
         vault_root=args.vault,
         project_folder=args.project_folder,
         master=args.master,
+        plain_check=args.plain_check,
     )
     if args.json:
         print(json.dumps(report.to_dict(), indent=2))
