@@ -45,7 +45,7 @@ Scoped FastMCP `StreamableHTTP` server (`fastmcp`, `google-cloud-storage`, `uvic
 - Post-sync check: `VAULT_DOC_CHECK_SCRIPT` (if set and exists, runs script; otherwise falls back to `ecosystem-check` on `PATH` or sibling `ecosystem-init/.venv`, and fails closed non-zero if neither is found).
 
 ### B. [`notebook-mcp-proxy/`](../notebook-mcp-proxy/)
-Zero-token-leakage `stdio` → StreamableHTTP proxy bridging Antigravity to `https://notebook.googleapis.com/mcp`.
+Zero-token-leakage `stdio` → StreamableHTTP proxy bridging Antigravity to `https://notebook.googleapis.com/mcp` (and reusable for `https://colaboratory.googleapis.com/mcp` via `NOTEBOOK_MCP_ENDPOINT` + `NOTEBOOK_ADC_SCOPES`).
 
 | Module | Responsibility | Key Symbols |
 | :--- | :--- | :--- |
@@ -53,7 +53,8 @@ Zero-token-leakage `stdio` → StreamableHTTP proxy bridging Antigravity to `htt
 | [`proxy.py`](../notebook-mcp-proxy/src/notebook_mcp_proxy/proxy.py) | Line-delimited JSON-RPC `stdio` server, HTTP + SSE response handler, `Mcp-Session-Id` tracking, `x-goog-user-project` injection, `401` single-retry | `NotebookMCPProxy`, `main()` |
 
 **Key Environment Variables:**
-- `NOTEBOOK_MCP_ENDPOINT` (default `https://notebook.googleapis.com/mcp`)
+- `NOTEBOOK_MCP_ENDPOINT` (default `https://notebook.googleapis.com/mcp`; set `https://colaboratory.googleapis.com/mcp` for Colab Hosted MCP)
+- `NOTEBOOK_ADC_SCOPES` (optional comma-separated OAuth scopes; defaults to `cloud-platform,notebook`; set `cloud-platform,colaboratory` for Colab Hosted MCP)
 - `NOTEBOOK_GCP_PROJECT` (if set, sent as `x-goog-user-project` header on every upstream request)
 - `NOTEBOOK_REFRESH_MARGIN_SECONDS` (default `300`)
 

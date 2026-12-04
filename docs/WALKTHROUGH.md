@@ -13,7 +13,7 @@ REPO_DIR="$HOME/tools/google-ecosystem"
 python3 "$REPO_DIR/scripts/install.py"
 ```
 
-Then upload [`web-skills/ecosystem-planner/`](../web-skills/ecosystem-planner/SKILL.md) once in Gemini Web App under **Customize → Skills** (use `--copy` instead of symlinks on restricted filesystems).
+Then upload [`web-skills/ecosystem-planner/`](../web-skills/ecosystem-planner/SKILL.md) once in Gemini Web App under **Customize → Skills** (use `--copy` instead of symlinks on restricted filesystems). Inside Antigravity, you can also use **Settings Search** (`MCP`, `Plugins`, or `Skills`) to jump straight to configuration screens without hunting through tabs.
 
 ## 2. Activate a project
 
@@ -194,11 +194,42 @@ To let Antigravity list, create, and add markdown or URL sources directly into `
    ```
 5. Reload MCP servers in Antigravity and ask it to list notebooks or add a source. Grounded chat Q&A and Audio Overviews still happen in `notebook.google.com` or Gemini Web App.
 
-## 6. Optional: Colab metrics via Drive `ML-Hub`
+## 6. Optional: Colab GPU runs — Hosted MCP, `agy` in Colab, & Drive `ML-Hub`
 
-1. Create `My Drive/ML-Hub/` with subfolders `datasets`, `checkpoints`, and `colab-runs`.
-2. In Colab, write run metrics as JSON files under `My Drive/ML-Hub/colab-runs/<run_id>.json`.
-3. Ask Antigravity (via its `gdrive` plugin) to pull `<run_id>.json` and record the metrics and Drive file ID inside `Record - <Project>.md`.
+### A. Drive `ML-Hub` & `colab-helper/log_run.py`
+1. Create `My Drive/ML-Hub/` with subfolders `datasets`, `checkpoints`, `colab-runs`, and `media`.
+2. In Colab, store heavy weights/datasets in `ML-Hub/`, then call `log_run()` from [`colab-helper/log_run.py`](../colab-helper/log_run.py) (or run `agy` natively inside the Colab terminal) to write compact `<= 16 KiB` JSON Run Cards into `projects/<slug>/runs/` (GitHub/HF) or `My Drive/ML-Hub/colab-runs/<run_id>.json`.
+3. Pull or inspect metrics cleanly in Antigravity and Gemini Web App.
+
+### B. Optional: Colab Hosted MCP (`https://colaboratory.googleapis.com/mcp`)
+Google's hosted Colab MCP exposes `10` runtime/session tools (`list_runtime_specs`, `list_runtimes`, `create_runtime`, `create_session`, `execute_code`, etc.). Because `notebook-mcp-proxy` already supports custom endpoints and OAuth scopes, you can reuse the exact same `stdio` proxy:
+
+1. Refresh local ADC with the `colaboratory` scope **alongside** your existing `notebook` scope (so `gemini-notebook` stays authorized; pass `--client-id-file` with your GCP Desktop OAuth JSON):
+   ```bash
+   gcloud auth application-default login \
+     --client-id-file="$HOME/.config/gcloud/notebook-desktop-client.json" \
+     --scopes="https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/notebook,https://www.googleapis.com/auth/colaboratory"
+   ```
+2. Add a `"google-colab"` entry to `~/.gemini/config/mcp_config.json` (use Antigravity **Settings Search** → `MCP` to reload):
+   ```json
+   "google-colab": {
+     "command": "uv",
+     "args": [
+       "--directory", "/path/to/google-ecosystem/notebook-mcp-proxy",
+       "run", "--python", "3.12", "notebook-mcp-proxy"
+     ],
+     "env": {
+       "NOTEBOOK_MCP_ENDPOINT": "https://colaboratory.googleapis.com/mcp",
+       "NOTEBOOK_ADC_SCOPES": "https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/colaboratory",
+       "NOTEBOOK_GCP_PROJECT": "your-gcp-project-id"
+     }
+   }
+   ```
+   *(ToS note: use Colab runtimes for interactive notebooks and batch jobs only, never 24/7 persistent servers.)*
+
+### C. Active Creative Perks (`flow.google` & Gemini API)
+- Spend Google AI Ultra media credits directly at [`https://flow.google`](https://flow.google) (or interactively in Antigravity's browser) and export large clips/renders into `My Drive/ML-Hub/media/` — never write headless web scrapers for consumer UIs. For scripted media generation, use the official `gemini-api` CLI / Veo models with your API credits.
+- Skip deprecated or sunset tools (`Jules`, `Whisk`, `Project Mariner`) — do not wire them into new workflows.
 
 ## 7. Weekly `_Handoff/` cleanup
 
@@ -220,6 +251,7 @@ Drop `--dry-run` when you're ready to move files, and schedule it weekly with `/
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
 | `This app is blocked` during `gcloud auth application-default login` | Google blocks `auth/notebook` on the default `gcloud` CLI client | Pass `--client-id-file` with your own GCP Desktop OAuth JSON. |
+| `403 Request had insufficient authentication scopes` on `google-colab` MCP | Current ADC token lacks `https://www.googleapis.com/auth/colaboratory` | Re-run `gcloud auth application-default login` including both `auth/notebook` and `auth/colaboratory` in `--scopes`, and set `NOTEBOOK_ADC_SCOPES` on the `google-colab` entry. |
 | Login fails with `(missing_code)` / *"This site can't be reached"* | A local health-check script curled `localhost:8085-8184` before browser consent finished | Skip `google-cloud-sdk` processes in your port sweeper, pause it briefly, or use `--no-browser`. |
 | Cloud Run returns `404` HTML on `/healthz` | Cloud Run's Google Front End intercepts `/healthz` | Check `GET /health` instead. |
 | OAuth login succeeds, `/mcp` returns `403` | Signed in with a different email than `ALLOWED_EMAIL` | Sign in with the exact `ALLOWED_EMAIL` account. |

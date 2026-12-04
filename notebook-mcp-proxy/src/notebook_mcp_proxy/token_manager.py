@@ -17,11 +17,22 @@ DEFAULT_SCOPES: tuple[str, ...] = (
     "https://www.googleapis.com/auth/notebook",
 )
 
-ADC_RELOGIN_HINT = (
-    'Run: gcloud auth application-default login '
-    '--scopes="https://www.googleapis.com/auth/cloud-platform,'
-    'https://www.googleapis.com/auth/notebook"'
-)
+
+def parse_scopes_env(raw: str | None) -> tuple[str, ...]:
+    """Parse a comma-separated OAuth scopes string, defaulting to DEFAULT_SCOPES."""
+    if not raw or not raw.strip():
+        return DEFAULT_SCOPES
+    parsed = tuple(part.strip() for part in raw.split(",") if part.strip())
+    return parsed or DEFAULT_SCOPES
+
+
+def build_adc_relogin_hint(scopes: Sequence[str] = DEFAULT_SCOPES) -> str:
+    """Return an actionable gcloud ADC login command covering the configured scopes."""
+    joined = ",".join(s.strip() for s in scopes if s and s.strip()) or ",".join(DEFAULT_SCOPES)
+    return f'Run: gcloud auth application-default login --scopes="{joined}"'
+
+
+ADC_RELOGIN_HINT = build_adc_relogin_hint(DEFAULT_SCOPES)
 
 
 class ADCAuthError(RuntimeError):
@@ -69,6 +80,7 @@ class ADCTokenManager:
         now_fn: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._scopes = tuple(scopes)
+        self.relogin_hint = build_adc_relogin_hint(self._scopes)
         self._refresh_margin_seconds = max(0, int(refresh_margin_seconds))
         self._credentials = credentials
         self._injected = credentials is not None
@@ -108,7 +120,7 @@ class ADCTokenManager:
                         self._adc_mtime = current_mtime
                 except DefaultCredentialsError as exc:
                     raise ADCAuthError(
-                        f"Google ADC credentials not found. {ADC_RELOGIN_HINT}"
+                        f"Google ADC credentials not found. {self.relogin_hint}"
                     ) from exc
 
             creds = self._credentials
@@ -117,10 +129,10 @@ class ADCTokenManager:
                     await asyncio.to_thread(creds.refresh, self._request_factory())
                 except (RefreshError, TransportError) as exc:
                     raise ADCAuthError(
-                        f"Failed to refresh Google ADC token ({exc}). {ADC_RELOGIN_HINT}"
+                        f"Failed to refresh Google ADC token ({exc}). {self.relogin_hint}"
                     ) from exc
 
             token = getattr(creds, "token", None)
             if not token:
-                raise ADCAuthError(f"Google ADC returned an empty token. {ADC_RELOGIN_HINT}")
+                raise ADCAuthError(f"Google ADC returned an empty token. {self.relogin_hint}")
             return str(token)

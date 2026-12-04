@@ -10,7 +10,7 @@ from typing import Any, Protocol
 
 import httpx
 
-from .token_manager import ADCAuthError, ADC_RELOGIN_HINT, ADCTokenManager
+from .token_manager import ADCAuthError, ADC_RELOGIN_HINT, ADCTokenManager, parse_scopes_env
 
 DEFAULT_ENDPOINT = "https://notebook.googleapis.com/mcp"
 
@@ -67,14 +67,18 @@ def _parse_sse_json_messages(text: str) -> list[dict[str, Any]]:
     return messages
 
 
-def _append_scope_hint_if_needed(msg: dict[str, Any]) -> dict[str, Any]:
+def _append_scope_hint_if_needed(
+    msg: dict[str, Any],
+    *,
+    relogin_hint: str = ADC_RELOGIN_HINT,
+) -> dict[str, Any]:
     """Attach an actionable ADC scope re-login hint when upstream reports missing scope."""
     serialized = json.dumps(msg).lower()
     if "insufficient authentication scopes" not in serialized:
         return msg
 
     patched = dict(msg)
-    hint = f" {ADC_RELOGIN_HINT}"
+    hint = f" {relogin_hint}"
     if isinstance(patched.get("error"), dict):
         err = dict(patched["error"])
         err["message"] = f"{err.get('message', '')}{hint}".strip()
@@ -88,7 +92,13 @@ def _append_scope_hint_if_needed(msg: dict[str, Any]) -> dict[str, Any]:
     return patched
 
 
-def _wrap_non_jsonrpc_dict(req_id: Any, status_code: int, data: dict[str, Any]) -> dict[str, Any]:
+def _wrap_non_jsonrpc_dict(
+    req_id: Any,
+    status_code: int,
+    data: dict[str, Any],
+    *,
+    relogin_hint: str = ADC_RELOGIN_HINT,
+) -> dict[str, Any]:
     """Wrap non-JSON-RPC upstream JSON dicts (such as Google REST errors) in a JSON-RPC error."""
     err_field = data.get("error")
     if isinstance(err_field, dict) and err_field.get("message"):
@@ -102,7 +112,7 @@ def _wrap_non_jsonrpc_dict(req_id: Any, status_code: int, data: dict[str, Any]) 
 
     wrapped = _jsonrpc_error(req_id, -32001, f"Upstream HTTP {status_code}: {detail}")
     if "insufficient authentication scopes" in json.dumps(data).lower():
-        wrapped["error"]["message"] = f"{wrapped['error']['message']} {ADC_RELOGIN_HINT}".strip()
+        wrapped["error"]["message"] = f"{wrapped['error']['message']} {relogin_hint}".strip()
     return wrapped
 
 
@@ -179,10 +189,12 @@ class NotebookMCPProxy:
             return []
 
         content_type = (resp.headers.get("Content-Type") or "").lower()
+        relogin_hint = getattr(self._token_manager, "relogin_hint", ADC_RELOGIN_HINT)
+
         if "text/event-stream" in content_type:
             parsed = _parse_sse_json_messages(resp.text)
             if parsed:
-                return [_append_scope_hint_if_needed(m) for m in parsed]
+                return [_append_scope_hint_if_needed(m, relogin_hint=relogin_hint) for m in parsed]
             if is_notification:
                 return []
             snippet = resp.text[:300].strip()
@@ -205,10 +217,14 @@ class NotebookMCPProxy:
             if "jsonrpc" not in data:
                 if is_notification:
                     return []
-                return [_wrap_non_jsonrpc_dict(req_id, resp.status_code, data)]
-            return [_append_scope_hint_if_needed(data)]
+                return [_wrap_non_jsonrpc_dict(req_id, resp.status_code, data, relogin_hint=relogin_hint)]
+            return [_append_scope_hint_if_needed(data, relogin_hint=relogin_hint)]
         if isinstance(data, list):
-            return [_append_scope_hint_if_needed(m) for m in data if isinstance(m, dict)]
+            return [
+                _append_scope_hint_if_needed(m, relogin_hint=relogin_hint)
+                for m in data
+                if isinstance(m, dict)
+            ]
         return [] if is_notification else [_jsonrpc_error(req_id, -32001, "Invalid upstream JSON")]
 
     async def serve_streams(self, reader: LineReader, writer: LineWriter) -> None:
@@ -267,8 +283,9 @@ async def _run_stdio() -> None:
         or ""
     ).strip() or None
     margin = int(os.environ.get("NOTEBOOK_REFRESH_MARGIN_SECONDS", "300"))
+    scopes = parse_scopes_env(os.environ.get("NOTEBOOK_ADC_SCOPES"))
 
-    token_manager = ADCTokenManager(refresh_margin_seconds=margin)
+    token_manager = ADCTokenManager(scopes=scopes, refresh_margin_seconds=margin)
     proxy = NotebookMCPProxy(
         endpoint=endpoint,
         quota_project=quota_project,

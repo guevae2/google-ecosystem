@@ -10,7 +10,12 @@ from google.auth.exceptions import RefreshError, TransportError
 import httpx
 
 from notebook_mcp_proxy.proxy import NotebookMCPProxy
-from notebook_mcp_proxy.token_manager import ADCAuthError, ADCTokenManager
+from notebook_mcp_proxy.token_manager import (
+    ADCAuthError,
+    ADCTokenManager,
+    DEFAULT_SCOPES,
+    parse_scopes_env,
+)
 
 
 class _FakeCredentials:
@@ -433,3 +438,65 @@ def test_non_jsonrpc_rest_error_dict_wrapped_and_notification_suppressed() -> No
         proxy.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"})
     )
     assert out_notif == []
+
+
+def test_parse_scopes_env_and_colab_custom_scope_hint() -> None:
+    assert parse_scopes_env(None) == DEFAULT_SCOPES
+    assert parse_scopes_env(" , ") == DEFAULT_SCOPES
+
+    colab_scopes = parse_scopes_env(
+        "https://www.googleapis.com/auth/cloud-platform, https://www.googleapis.com/auth/colaboratory"
+    )
+    assert colab_scopes == (
+        "https://www.googleapis.com/auth/cloud-platform",
+        "https://www.googleapis.com/auth/colaboratory",
+    )
+
+    clock = [datetime(2026, 12, 4, 7, 0, 0, tzinfo=timezone.utc)]
+    creds = _FakeCredentials(clock[0])
+    mgr = ADCTokenManager(
+        scopes=colab_scopes,
+        credentials=creds,
+        request_factory=lambda: object(),
+        now_fn=lambda: clock[0],
+    )
+
+    seen_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        msg = json.loads(request.content)
+        if msg["method"] == "tools/list":
+            return httpx.Response(
+                200,
+                json={"jsonrpc": "2.0", "id": msg["id"], "result": {"tools": [{"name": "list_runtimes"}]}},
+            )
+        return httpx.Response(
+            403,
+            json={
+                "id": msg["id"],
+                "jsonrpc": "2.0",
+                "result": {
+                    "content": [{"type": "text", "text": "Request had insufficient authentication scopes."}],
+                    "isError": True,
+                },
+            },
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    proxy = NotebookMCPProxy(
+        endpoint="https://colaboratory.googleapis.com/mcp",
+        token_manager=mgr,
+        http_client=client,
+    )
+
+    ok_out = asyncio.run(proxy.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
+    assert ok_out == [{"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "list_runtimes"}]}}]
+    assert seen_urls == ["https://colaboratory.googleapis.com/mcp"]
+
+    err_out = asyncio.run(
+        proxy.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "list_runtimes"}})
+    )
+    combined = " ".join(item["text"] for item in err_out[0]["result"]["content"])
+    assert "auth/colaboratory" in combined
+    assert "auth/notebook" not in combined

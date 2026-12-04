@@ -1511,7 +1511,7 @@ uv --directory ~/tools/google-ecosystem/ecosystem-init run --python 3.12 ecosyst
           <div class="trust-card">
             <div class="trust-title"><span class="pill soft-teal">Does</span><span>Structured run telemetry</span></div>
             <ul class="trust-list">
-              <li>Calls <code>log_run()</code> from <code>colab-helper/log_run.py</code> to validate finite numbers and write a JSON scorecard to GCS <code>_Runs/</code> (and/or Drive <code>ML-Hub</code>).</li>
+              <li>Calls <code>log_run()</code> from <code>colab-helper/log_run.py</code> (or via <code>agy</code> CLI in Colab) to validate finite numbers and write a JSON scorecard to <code>projects/&lt;slug&gt;/runs/</code> on GitHub/HF or GCS <code>_Runs/</code> (plus Drive <code>ML-Hub</code>).</li>
               <li>Makes latest GPU eval metrics visible automatically in <code>read_project_context</code>.</li>
             </ul>
           </div>
@@ -1525,7 +1525,7 @@ uv --directory ~/tools/google-ecosystem/ecosystem-init run --python 3.12 ecosyst
             <div class="trust-title"><span class="pill soft-green">Never Touches</span><span>Size, weight &amp; secret guardrails</span></div>
             <ul class="trust-list">
               <li>Rejects payloads over <code>16 KiB</code>, non-finite numbers, secret tokens, or banned model names before upload.</li>
-              <li>Never stores model weights inside GCS <code>_Runs/</code>—store heavy checkpoints in Drive <code>ML-Hub/</code> and pass <code>drive_url</code>.</li>
+              <li>Never stores weights inside Git or <code>_Runs/</code>—keep heavy checkpoints &amp; <code>flow.google</code> media exports in Drive <code>ML-Hub/</code> and pass <code>drive_url</code>.</li>
             </ul>
           </div>
         </div>
@@ -1564,13 +1564,20 @@ print("Logged:", result["github_url"] or result["hf_url"] or result["gcs_uri"], 
         </div>
 
         <details class="advanced-cli">
-          <summary>Advanced: Upload a local JSON scorecard from workstation CLI</summary>
+          <summary>Advanced: Upload local scorecard via CLI OR connect Colab Hosted MCP (colaboratory.googleapis.com/mcp)</summary>
           <div class="code-wrap">
             <button class="copy-btn" type="button" aria-label="Copy UC-4 CLI command">Copy</button>
-            <pre>uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --python 3.12 handoff-sync log-run \
+            <pre># 1) Upload a local Run Card JSON via CLI:
+uv --directory ~/tools/google-ecosystem/ecosystem-hub-mcp run --python 3.12 handoff-sync log-run \
   --github-repo &lt;you&gt;/agy-handoff-hub \
-  --file /tmp/run_card.json</pre>
+  --file /tmp/run_card.json
+
+# 2) Optional: authorize ADC with BOTH notebook + colaboratory scopes and reuse notebook-mcp-proxy:
+gcloud auth application-default login \
+  --client-id-file="$HOME/.config/gcloud/notebook-desktop-client.json" \
+  --scopes="https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/notebook,https://www.googleapis.com/auth/colaboratory"</pre>
           </div>
+          <p class="muted" style="font-size: 12.5px; margin: 8px 0 0;">In <code>mcp_config.json</code>, copy your <code>gemini-notebook</code> entry as <code>google-colab</code> with <code>NOTEBOOK_MCP_ENDPOINT="https://colaboratory.googleapis.com/mcp"</code> and <code>NOTEBOOK_ADC_SCOPES="https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/colaboratory"</code> (10 hosted Colab runtime tools). Never run 24/7 persistent servers inside Colab.</p>
         </details>
       </div>
 
@@ -1915,7 +1922,7 @@ Include Goal, Constraints / Risks, Ordered Steps, and Verification Gate, keep `s
           </summary>
           <div class="faq-body">
             <p>Local port-monitoring daemons (sweeping localhost ports such as <code>8085–8184</code>) can hit the ephemeral OAuth callback socket before Google completes the browser redirect, causing <code>missing_code</code>.</p>
-            <p><strong>Fix:</strong> Exempt <code>gcloud</code> OAuth callback listeners via process inspection or run ADC login with <code>--no-launch-browser</code>. Also verify <code>NOTEBOOK_MCP_ENDPOINT</code> and <code>NOTEBOOK_GCP_PROJECT</code> are exported cleanly in your Notebook MCP config.</p>
+            <p><strong>Fix:</strong> Exempt <code>gcloud</code> OAuth callback listeners via process inspection or run ADC login with <code>--no-launch-browser</code>. Also use Antigravity <strong>Settings Search</strong> (type <code>MCP</code>) to jump straight to server configs and verify <code>NOTEBOOK_MCP_ENDPOINT</code>, <code>NOTEBOOK_ADC_SCOPES</code>, and <code>NOTEBOOK_GCP_PROJECT</code>.</p>
           </div>
         </details>
 
@@ -1927,8 +1934,8 @@ Include Goal, Constraints / Risks, Ordered Steps, and Verification Gate, keep `s
             </div>
           </summary>
           <div class="faq-body">
-            <p><strong>Path 1B (Google Drive): $0/mo always.</strong></p>
-            <p><strong>Path 1A (Cloud Run Hub):</strong> Cloud Run in <code>us-central1</code> with <code>min-instances=0</code> and standard GCS storage sit inside Google Cloud&rsquo;s Always-Free tier (<code>$0</code> at personal solo traffic). Only Secret Manager versions (<code>oauth-client-secret</code> for <code>OAUTH_CLIENT_SECRET</code> + <code>jwt-signing-key</code> for <code>JWT_SIGNING_KEY</code>) cost <code>~$0.12/mo</code> if your account&rsquo;s 6 free secret versions are already used—covered by Developer Program credits.</p>
+            <p><strong>GitHub Hub, Hugging Face Hub, or Google Drive: $0/mo always.</strong></p>
+            <p><strong>Optional Cloud Run Hub:</strong> Cloud Run in <code>us-central1</code> with <code>min-instances=0</code> and standard GCS storage sit inside Google Cloud&rsquo;s Always-Free tier (<code>$0</code> at solo traffic); Secret Manager versions (if used beyond the free tier) cost <code>~$0.12/mo</code>.</p>
           </div>
         </details>
 
