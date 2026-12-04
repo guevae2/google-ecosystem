@@ -35,7 +35,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase A** | Mode 2 read-only `agent_permissions`, `gh` absolute-path fallback, unit tests, patch bump (`0.2.1`) | `auto_handoff.py`, `git_backends.py`, `sync.py`, `test_auto_handoff_v1_2.py`, `pyproject.toml`, `__init__.py`, `uv.lock`, `AGENTS.md` | `>= 165` `--frozen` pytest pass; `0` write/command grants in Mode 2 `sidecar.json` | Done |
 | **Phase B** | Deploy & live-test read-only `hub-inbox-lint.yml` on private Hub | `<owner>/agy-handoff-hub:.github/workflows/hub-inbox-lint.yml`, `docs/templates/hub-inbox-lint.yml` | `workflow_dispatch` & `on: push` exit `success`; `isPrivate: true`; `0` Hub writes | Done |
-| **Phase C** | Install local `hub-watcher` sidecar, operator dashboard enablement, live Mode 2 closed-loop smoke test & `_Handoff/old/` cleanup | `$HOME/.gemini/config/sidecars/hub-watcher/sidecar.json`, `auto-handoff.jsonl`, `<VAULT>/_Handoff/` | Smoke plan lands -> Hub CI green -> `1` read-only wake (`woken: true`) -> idle `304` -> `ecosystem-check` `OK` | Pending |
+| **Phase C** | Install local `hub-watcher` sidecar, operator dashboard enablement, live Mode 2 closed-loop smoke test & `_Handoff/old/` cleanup | `$HOME/.gemini/config/sidecars/hub-watcher/sidecar.json`, `auto-handoff.jsonl`, `<VAULT>/_Handoff/` | Smoke plan lands -> Hub CI green -> `1` read-only wake (`woken: true`) -> idle `304` -> `ecosystem-check` `OK` | Done |
 
 ---
 
