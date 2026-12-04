@@ -55,7 +55,7 @@ jobs:
           assert size <= 153600, f"operator-manual.html too large: {size} > 153600"
           tpl = Path("docs/templates/hub-inbox-lint.yml").read_text(encoding="utf-8")
           assert "contents: read" in tpl, "Hub CI template must stay read-only"
-          assert "${{" not in tpl.split("run:", 1)[1], "No shell interpolation allowed in run block"
+          assert ("$" + "{{") not in tpl.split("run:", 1)[1], "No shell interpolation allowed in run block"
           print(f"OK manual={size}B template=read-only")
           '
           python3 scripts/install.py --dry-run --skip-sync > /dev/null
