@@ -34,7 +34,7 @@
 | Phase | Scope | Target Files / Systems | Exit Gate | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase A** | Mode 2 read-only `agent_permissions`, `gh` absolute-path fallback, unit tests, patch bump (`0.2.1`) | `auto_handoff.py`, `git_backends.py`, `sync.py`, `test_auto_handoff_v1_2.py`, `pyproject.toml`, `__init__.py`, `uv.lock`, `AGENTS.md` | `>= 165` `--frozen` pytest pass; `0` write/command grants in Mode 2 `sidecar.json` | Done |
-| **Phase B** | Deploy & live-test read-only `hub-inbox-lint.yml` on private Hub | `<owner>/agy-handoff-hub:.github/workflows/hub-inbox-lint.yml` | `workflow_dispatch` & `on: push` exit `success`; `isPrivate: true`; `0` Hub writes | Pending |
+| **Phase B** | Deploy & live-test read-only `hub-inbox-lint.yml` on private Hub | `<owner>/agy-handoff-hub:.github/workflows/hub-inbox-lint.yml`, `docs/templates/hub-inbox-lint.yml` | `workflow_dispatch` & `on: push` exit `success`; `isPrivate: true`; `0` Hub writes | Done |
 | **Phase C** | Install local `hub-watcher` sidecar, operator dashboard enablement, live Mode 2 closed-loop smoke test & `_Handoff/old/` cleanup | `$HOME/.gemini/config/sidecars/hub-watcher/sidecar.json`, `auto-handoff.jsonl`, `<VAULT>/_Handoff/` | Smoke plan lands -> Hub CI green -> `1` read-only wake (`woken: true`) -> idle `304` -> `ecosystem-check` `OK` | Pending |
 
 ---
@@ -42,7 +42,7 @@
 ### 3. Flows
 
 1. **Plan Push on Private Hub:** Web planner (or smoke test) commits `projects/<slug>/inbox/<title>-YYYYMMDD-HHMM.md` (`status: approved`) to `<owner>/agy-handoff-hub`.
-2. **Instant Cloud Lint Gate (`~20–40 s`):** `.github/workflows/hub-inbox-lint.yml` fires `on: push` (`permissions: contents: read`), checks out `guevae2/google-ecosystem`, and executes `uv --directory _ge-linter/ecosystem-hub-mcp run --frozen --python 3.12 handoff-sync lint-hub --hub-root .`.
+2. **Instant Cloud Lint Gate (`~10–30 s`):** `.github/workflows/hub-inbox-lint.yml` fires `on: push` (`permissions: contents: read`, `persist-credentials: false`), anonymously clones `guevae2/google-ecosystem` (`git -c credential.helper= clone --depth 1`), and executes `uv run --project _ge-linter/ecosystem-hub-mcp --frozen --python 3.12 handoff-sync lint-hub --hub-root .` with `concurrency` + `timeout-minutes: 5`.
    - **Branch 2a (Violation Detected):** Invalid suffix, mismatched `project_slug`, secret match, or banned prose model word fails workflow (`exit 1`) without modifying any file; local `handoff-sync` linter also refuses the file.
 3. **5-Minute Workstation Tick (`hub-watcher`):** Antigravity `"builtin": "schedule"` triggers `uv --directory <repo>/ecosystem-hub-mcp run --python 3.12 handoff-sync auto-pull --wake review`.
    - **Branch 3a (GUI Trimmed `PATH`):** `GITHUB_TOKEN`/`GH_TOKEN` unset and `gh` missing from GUI `PATH` -> `_resolve_github_token()` resolves `/usr/bin/gh`, `/usr/local/bin/gh`, or `/opt/homebrew/bin/gh` and retrieves OAuth token cleanly.

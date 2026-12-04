@@ -3,31 +3,41 @@ name: Hub Inbox & Snapshot Lint
 on:
   push:
     paths:
-      - "projects/*/inbox/*.md"
+      - "projects/*/inbox/*"
+      - "!projects/*/inbox/old/**"
       - "projects/*/snapshot.md"
-      - "projects/*/runs/*.json"
+      - "projects/*/runs/*"
+      - ".github/workflows/hub-inbox-lint.yml"
   pull_request:
     paths:
-      - "projects/*/inbox/*.md"
+      - "projects/*/inbox/*"
+      - "!projects/*/inbox/old/**"
       - "projects/*/snapshot.md"
-      - "projects/*/runs/*.json"
+      - "projects/*/runs/*"
+      - ".github/workflows/hub-inbox-lint.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: hub-inbox-lint-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout private Hub repository
         uses: actions/checkout@v4
-
-      - name: Checkout google-ecosystem read-only linter
-        uses: actions/checkout@v4
         with:
-          repository: guevae2/google-ecosystem
-          path: _ge-linter
+          persist-credentials: false
+
+      - name: Clone google-ecosystem read-only linter (anonymous public read)
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: git -c credential.helper= clone --depth 1 --branch main https://github.com/guevae2/google-ecosystem.git _ge-linter
 
       - name: Set up uv and Python 3.12
         uses: astral-sh/setup-uv@v5
@@ -35,4 +45,4 @@ jobs:
           python-version: "3.12"
 
       - name: Validate Hub inbox, snapshots, and run cards (read-only)
-        run: uv --directory _ge-linter/ecosystem-hub-mcp run --frozen --python 3.12 handoff-sync lint-hub --hub-root .
+        run: uv run --project _ge-linter/ecosystem-hub-mcp --frozen --python 3.12 handoff-sync lint-hub --hub-root .
