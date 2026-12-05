@@ -244,3 +244,76 @@ def test_install_auto_handoff_defaults_to_none_and_supports_opt_in_mode1(
     out_mode1 = capsys.readouterr().out
     assert "Auto-Handoff (mode1, wake=none)" in out_mode1
     assert "--target systemd --wake none" in out_mode1
+
+
+def test_install_plugin_symlink_copy_and_self_target_guard(tmp_path: Path) -> None:
+    install = _load_install_module()
+    repo_root = Path(__file__).resolve().parents[2]
+    skills_dir = tmp_path / "skills"
+    plugins_dir = tmp_path / "plugins"
+
+    rc_dry = install.main(
+        [
+            "--plugin",
+            "--dry-run",
+            "--skip-sync",
+            "--repo-root",
+            str(repo_root),
+            "--skills-dir",
+            str(skills_dir),
+            "--plugins-dir",
+            str(plugins_dir),
+        ]
+    )
+    assert rc_dry == 0
+    assert not plugins_dir.exists()
+
+    rc_sym = install.main(
+        [
+            "--plugin",
+            "--skip-sync",
+            "--repo-root",
+            str(repo_root),
+            "--skills-dir",
+            str(skills_dir),
+            "--plugins-dir",
+            str(plugins_dir),
+        ]
+    )
+    assert rc_sym == 0
+    installed = plugins_dir / "google-ecosystem"
+    assert installed.is_symlink()
+    assert installed.resolve() == (repo_root / "plugin" / "google-ecosystem").resolve()
+
+    copy_plugins = tmp_path / "plugins-copy"
+    rc_copy = install.main(
+        [
+            "--plugin",
+            "--copy",
+            "--skip-sync",
+            "--repo-root",
+            str(repo_root),
+            "--skills-dir",
+            str(tmp_path / "skills-copy"),
+            "--plugins-dir",
+            str(copy_plugins),
+        ]
+    )
+    assert rc_copy == 0
+    copied = copy_plugins / "google-ecosystem"
+    assert copied.is_dir() and not copied.is_symlink()
+    assert (copied / ".source_repo").read_text(encoding="utf-8").strip() == str(repo_root.resolve())
+
+    rc_self = install.main(
+        [
+            "--plugin",
+            "--skip-sync",
+            "--repo-root",
+            str(repo_root),
+            "--skills-dir",
+            str(tmp_path / "skills-self"),
+            "--plugins-dir",
+            str(repo_root / "plugin"),
+        ]
+    )
+    assert rc_self == 2

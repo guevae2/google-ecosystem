@@ -33,13 +33,29 @@ jobs:
       - name: Run ecosystem-hub-mcp tests
         run: uv --directory ecosystem-hub-mcp run --frozen --python 3.12 pytest -v
 
+      - name: Run ecosystem-plugin-mcp tests
+        run: uv --directory ecosystem-plugin-mcp run --frozen --python 3.12 pytest -v
+
+      - name: Set up Node and check MCP App UI bundle
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ecosystem-plugin-mcp/ui/package-lock.json
+
+      - name: Typecheck and verify reproducible MCP App UI bundle
+        run: |
+          npm --prefix ecosystem-plugin-mcp/ui ci
+          npm --prefix ecosystem-plugin-mcp/ui run typecheck
+          node ecosystem-plugin-mcp/ui/build.mjs --check
+
       - name: Check credential isolation and deploy script
         run: |
           if grep -rnE "antigravity|oauth_creds" notebook-mcp-proxy/src/; then
             echo "ERROR: Forbidden credential reference found in notebook-mcp-proxy/src/"
             exit 1
           fi
-          if grep -rnE "oauth_creds" ecosystem-hub-mcp/src/ ecosystem-init/src/; then
+          if grep -rnE "oauth_creds" ecosystem-hub-mcp/src/ ecosystem-init/src/ ecosystem-plugin-mcp/src/; then
             echo "ERROR: Forbidden oauth_creds reference found"
             exit 1
           fi
@@ -58,13 +74,13 @@ jobs:
           assert ("$" + "{{") not in tpl.split("run:", 1)[1], "No shell interpolation allowed in run block"
           print(f"OK manual={size}B template=read-only")
           '
-          python3 scripts/install.py --dry-run --skip-sync > /dev/null
+          python3 scripts/install.py --plugin --dry-run --skip-sync > /dev/null
 
       - name: Check repository secret hygiene
         run: |
-          if grep -rnE --exclude-dir=.venv --exclude-dir=__pycache__ --exclude-dir=.pytest_cache \
+          if grep -rnE --exclude-dir=.venv --exclude-dir=__pycache__ --exclude-dir=.pytest_cache --exclude-dir=node_modules \
             "(sk-[A-Za-z0-9_-]{12,}|hf_[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{12,}|gho_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,}|AIza[0-9A-Za-z_-]{20,}|GOCSPX-[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{12,}|billingAccounts)" \
-            ecosystem-hub-mcp notebook-mcp-proxy ecosystem-init colab-helper scripts docs skills web-skills README.md .ecosystem.example.json; then
+            ecosystem-hub-mcp notebook-mcp-proxy ecosystem-init ecosystem-plugin-mcp plugin colab-helper scripts docs skills web-skills README.md .ecosystem.example.json; then
             echo "ERROR: Potential secret or billing account match found."
             exit 1
           fi

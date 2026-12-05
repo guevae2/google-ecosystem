@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ecosystem": {
+      "command": "bash",
+      "args": ["${PLUGIN_ROOT}/bin/ge-plugin-mcp", "--data-dir", "${PLUGIN_DATA}"]
+    }
+  }
+}

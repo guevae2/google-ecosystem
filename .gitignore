@@ -1,9 +1,10 @@
-# Python virtual environments & caches
+# Python & Node virtual environments / caches
 .venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+node_modules/
 dist/
 build/
 

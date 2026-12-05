@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="${HOME}/.local/bin:${PATH}"
+
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "${SOURCE}" ]]; do
+  DIR="$(cd -P "$(dirname "${SOURCE}")" && pwd)"
+  SOURCE="$(readlink "${SOURCE}")"
+  [[ "${SOURCE}" != /* ]] && SOURCE="${DIR}/${SOURCE}"
+done
+
+SCRIPT_DIR="$(cd -P "$(dirname "${SOURCE}")" && pwd)"
+PLUGIN_DIR="$(cd -P "${SCRIPT_DIR}/.." && pwd)"
+REPO_ROOT="${ECOSYSTEM_REPO_ROOT:-}"
+
+if [[ -z "${REPO_ROOT}" ]]; then
+  CANDIDATE_ROOT="$(cd -P "${PLUGIN_DIR}/../.." 2>/dev/null && pwd || true)"
+  if [[ -n "${CANDIDATE_ROOT}" && -d "${CANDIDATE_ROOT}/ecosystem-plugin-mcp" ]]; then
+    REPO_ROOT="${CANDIDATE_ROOT}"
+  elif [[ -f "${PLUGIN_DIR}/.source_repo" ]]; then
+    REPO_ROOT="$(head -n 1 "${PLUGIN_DIR}/.source_repo" | tr -d '\r\n')"
+  fi
+fi
+
+PKG_DIR="${REPO_ROOT}/ecosystem-plugin-mcp"
+
+if [[ -n "${REPO_ROOT}" && -x "${PKG_DIR}/.venv/bin/ecosystem-plugin-mcp" ]]; then
+  exec "${PKG_DIR}/.venv/bin/ecosystem-plugin-mcp" "$@"
+fi
+
+if [[ -n "${REPO_ROOT}" && -f "${PKG_DIR}/pyproject.toml" ]] && command -v uv >/dev/null 2>&1; then
+  exec uv --directory "${PKG_DIR}" run --frozen --python 3.12 ecosystem-plugin-mcp "$@"
+fi
+
+if command -v ecosystem-plugin-mcp >/dev/null 2>&1; then
+  exec ecosystem-plugin-mcp "$@"
+fi
+
+exec python3 -m ecosystem_plugin_mcp.mcp_server "$@"

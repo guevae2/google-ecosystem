@@ -1,0 +1,16 @@
+{
+  "name": "google-ecosystem",
+  "displayName": "Google Ecosystem",
+  "version": "2.0.0-alpha.1",
+  "description": "Local-first Antigravity plugin uniting Obsidian/.handoff memory, Hub dual-ETag polling, interactive side-pane dashboard, and Track B planning.",
+  "author": "Google Ecosystem Contributors",
+  "homepage": "https://github.com/guevae2/google-ecosystem",
+  "repository": "https://github.com/guevae2/google-ecosystem",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Google Ecosystem dashboard for this project",
+    "Generate a Track B web-planner prompt for my next goal",
+    "Sync Hub inbox plans now and review pending items"
+  ],
+  "disabled": false
+}

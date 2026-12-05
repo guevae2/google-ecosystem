@@ -1,0 +1,30 @@
+[project]
+name = "ecosystem-plugin-mcp"
+version = "2.0.0a1"
+description = "Native Antigravity MCP App dashboard, configurable ETag poller, and worktree safety hooks for google-ecosystem."
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "fastmcp>=2.12.0",
+    "httpx>=0.27.0",
+    "ecosystem-hub-mcp",
+    "ecosystem-init",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+ecosystem-plugin-mcp = "ecosystem_plugin_mcp.mcp_server:main"
+
+[tool.uv.sources]
+ecosystem-hub-mcp = { path = "../ecosystem-hub-mcp", editable = true }
+ecosystem-init = { path = "../ecosystem-init", editable = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ecosystem_plugin_mcp"]

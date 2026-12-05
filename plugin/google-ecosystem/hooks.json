@@ -1,0 +1,23 @@
+{
+  "google-ecosystem-safety": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./bin/ge-hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./bin/ge-hook",
+        "timeout": 5
+      }
+    ]
+  }
+}

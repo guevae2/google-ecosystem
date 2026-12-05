@@ -17,6 +17,7 @@ PACKAGES: tuple[str, ...] = (
     "ecosystem-hub-mcp",
     "notebook-mcp-proxy",
 )
+OPTIONAL_PACKAGES: tuple[str, ...] = ("ecosystem-plugin-mcp",)
 
 
 def default_repo_root() -> Path:
@@ -25,6 +26,10 @@ def default_repo_root() -> Path:
 
 def default_skills_dir() -> Path:
     return Path.home() / ".gemini" / "config" / "skills"
+
+
+def default_plugins_dir() -> Path:
+    return Path.home() / ".gemini" / "config" / "plugins"
 
 
 def discover_managed_skills(repo_root: Path) -> list[Path]:
@@ -55,7 +60,10 @@ def sync_packages(
     uv_cmd = resolved_uv or "uv"
 
     results: list[dict[str, Any]] = []
-    for pkg in PACKAGES:
+    target_pkgs = list(PACKAGES) + [
+        pkg for pkg in OPTIONAL_PACKAGES if (repo_root / pkg).is_dir()
+    ]
+    for pkg in target_pkgs:
         pkg_dir = (repo_root / pkg).resolve()
         if not pkg_dir.is_dir():
             raise RuntimeError(f"Expected package directory does not exist: {pkg_dir}")
@@ -137,6 +145,61 @@ def install_skills(
             actions.append({"skill": src_dir.name, "mode": "copied-fallback", "target": str(dst)})
 
     return actions
+
+
+def install_plugin(
+    repo_root: Path,
+    plugins_dir: Path,
+    *,
+    copy_mode: bool = False,
+    dry_run: bool = False,
+) -> dict[str, str]:
+    """Install `plugin/google-ecosystem` into plugins_dir cleanly without touching config.json."""
+    resolved_plugins_dir = plugins_dir.expanduser().resolve()
+    plugin_source_root = (repo_root / "plugin").resolve()
+    if resolved_plugins_dir == plugin_source_root:
+        raise RuntimeError(
+            "Target --plugins-dir must not be the repository's own plugin/ directory."
+        )
+    src_resolved = (plugin_source_root / "google-ecosystem").resolve()
+    if not src_resolved.is_dir() or not (src_resolved / "plugin.json").is_file():
+        raise RuntimeError(f"Plugin bundle missing under {src_resolved}")
+    if not src_resolved.is_relative_to(plugin_source_root):
+        raise RuntimeError(f"Refusing plugin outside repository plugin/: {src_resolved}")
+
+    if not dry_run:
+        resolved_plugins_dir.mkdir(parents=True, exist_ok=True)
+
+    dst = resolved_plugins_dir / "google-ecosystem"
+    if dst.parent.resolve() != resolved_plugins_dir:
+        raise RuntimeError(f"Refusing path outside plugins directory: {dst}")
+    if not dst.is_symlink() and dst.exists() and dst.resolve() == src_resolved:
+        raise RuntimeError(f"Target plugin path resolves to source directory: {dst}")
+
+    if copy_mode:
+        if not dry_run:
+            _remove_existing_target(dst)
+            shutil.copytree(src_resolved, dst)
+            (dst / ".source_repo").write_text(str(repo_root.resolve()) + "\n", encoding="utf-8")
+        return {"plugin": "google-ecosystem", "mode": "copied", "target": str(dst)}
+
+    if dst.is_symlink() and dst.resolve() == src_resolved:
+        return {"plugin": "google-ecosystem", "mode": "unchanged", "target": str(dst)}
+
+    if dry_run:
+        kind = "replace-dir-with-symlink" if (dst.exists() or dst.is_symlink()) else "symlink"
+        return {"plugin": "google-ecosystem", "mode": kind, "target": str(dst)}
+
+    if dst.exists() or dst.is_symlink():
+        _remove_existing_target(dst)
+
+    try:
+        os.symlink(str(src_resolved), str(dst), target_is_directory=True)
+        return {"plugin": "google-ecosystem", "mode": "symlinked", "target": str(dst)}
+    except OSError:
+        shutil.copytree(src_resolved, dst)
+        (dst / ".source_repo").write_text(str(repo_root.resolve()) + "\n", encoding="utf-8")
+        return {"plugin": "google-ecosystem", "mode": "copied-fallback", "target": str(dst)}
 
 
 def render_mcp_snippet(repo_root: Path) -> str:
@@ -255,10 +318,21 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional target directory override when installing --auto-handoff.",
     )
+    parser.add_argument(
+        "--plugin",
+        action="store_true",
+        help="Install native Antigravity plugin bundle (`plugin/google-ecosystem`) into ~/.gemini/config/plugins/.",
+    )
+    parser.add_argument(
+        "--plugins-dir",
+        default=str(default_plugins_dir()),
+        help="Target Antigravity plugins directory (default: ~/.gemini/config/plugins).",
+    )
     args = parser.parse_args(argv)
 
     repo_root = Path(args.repo_root).expanduser().resolve()
     skills_dir = Path(args.skills_dir).expanduser().resolve()
+    plugins_dir = Path(args.plugins_dir).expanduser().resolve()
 
     try:
         if not args.skip_sync:
@@ -276,6 +350,16 @@ def main(argv: list[str] | None = None) -> int:
         for item in skill_res:
             prefix = "[dry-run] " if args.dry_run else ""
             print(f"{prefix}Skill {item['skill']}: {item['mode']} -> {item['target']}")
+
+        if args.plugin:
+            plug_res = install_plugin(
+                repo_root,
+                plugins_dir,
+                copy_mode=args.copy,
+                dry_run=args.dry_run,
+            )
+            prefix = "[dry-run] " if args.dry_run else ""
+            print(f"{prefix}Plugin {plug_res['plugin']}: {plug_res['mode']} -> {plug_res['target']}")
 
         auto_res = install_auto_handoff(
             repo_root,
