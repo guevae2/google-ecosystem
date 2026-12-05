@@ -149,7 +149,7 @@ def test_install_auto_handoff_defaults_to_none_and_supports_opt_in_mode1(
     assert rc_mode1 == 0
     out_mode1 = capsys.readouterr().out
     assert "Auto-Handoff (mode1, wake=none)" in out_mode1
-    assert "--target systemd --wake none" in out_mode1
+    assert "--frozen --python 3.12 handoff-sync render-schedule --target systemd --wake none" in out_mode1
     assert not (skills_dir / "ecosystem-planner").exists()
 
 

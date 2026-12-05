@@ -1061,3 +1061,110 @@ def test_run_vault_doc_check_timeout_fails_closed(tmp_path: Path, monkeypatch: p
 
     code_obs, msg_obs = sync.run_vault_doc_check(str(dest), script_path="", plain_folder=False)
     assert code_obs == 1 and "timed out after 30s" in msg_obs
+
+
+def test_github_private_repo_etag_304_and_public_flip_fails_closed(tmp_path: Path) -> None:
+    cache_path = tmp_path / "state" / "etags.json"
+    repo_headers_seen: list[str | None] = []
+    state = {"mode": "private_200"}
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None) -> HTTPResponse:
+        if url.endswith("/repos/octo/private-hub"):
+            repo_headers_seen.append(headers.get("If-None-Match"))
+            if state["mode"] == "private_200":
+                return HTTPResponse(
+                    200,
+                    json.dumps({"private": True}).encode("utf-8"),
+                    headers={"ETag": '"repo-etag-1"'},
+                )
+            if state["mode"] == "private_304":
+                return HTTPResponse(304, b"", headers={"ETag": '"repo-etag-1"'})
+            return HTTPResponse(
+                200,
+                json.dumps({"private": False}).encode("utf-8"),
+                headers={"ETag": '"repo-etag-2"'},
+            )
+        if "/git/trees/" in url:
+            return HTTPResponse(200, json.dumps({"tree": []}).encode("utf-8"), headers={"ETag": '"tree-1"'})
+        raise AssertionError(f"Unexpected call {method} {url}")
+
+    gh1 = GitHubRepoBackend("octo/private-hub", token="tok", transport=transport, etag_cache_path=cache_path, require_private=True)
+    assert gh1.list_inbox_plans() == []
+    assert repo_headers_seen == [None]
+    cached = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert cached["repo:octo/private-hub"] == {"etag": '"repo-etag-1"', "private": True}
+
+    state["mode"] = "private_304"
+    gh2 = GitHubRepoBackend("octo/private-hub", token="tok", transport=transport, etag_cache_path=cache_path, require_private=True)
+    assert gh2.list_inbox_plans() == []
+    assert repo_headers_seen[-1] == '"repo-etag-1"'
+
+    state["mode"] = "public_flip"
+    gh3 = GitHubRepoBackend("octo/private-hub", token="tok", transport=transport, etag_cache_path=cache_path, require_private=True)
+    with pytest.raises(LintError, match="non-private GitHub hub"):
+        gh3.list_inbox_plans()
+    cached_after = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert "repo:octo/private-hub" not in cached_after
+
+
+def test_github_corrupted_base64_or_non_utf8_raises_lint_error() -> None:
+    def make_backend(payload_obj: dict) -> GitHubRepoBackend:
+        def transport(method: str, url: str, headers: dict[str, str], body: bytes | None) -> HTTPResponse:
+            return HTTPResponse(200, json.dumps(payload_obj).encode("utf-8"))
+
+        return GitHubRepoBackend("octo/private-hub", token="tok", transport=transport)
+
+    gh_bad_b64 = make_backend({"sha": "s1", "encoding": "base64", "content": "!!!not-base64!!!"})
+    with pytest.raises(LintError, match="Invalid base64 or non-UTF-8"):
+        gh_bad_b64._get_file_and_sha("projects/alpha-app/inbox/bad.md")
+
+    gh_bad_utf8 = make_backend(
+        {"sha": "s2", "encoding": "base64", "content": base64.b64encode(b"\xff\xfe\xfd").decode("ascii")}
+    )
+    with pytest.raises(LintError, match="Invalid base64 or non-UTF-8"):
+        gh_bad_utf8._get_file_and_sha("projects/alpha-app/inbox/bad.md")
+
+    gh_none_enc = make_backend({"sha": "s3", "encoding": "none", "content": ""})
+    with pytest.raises(LintError, match="Unsupported GitHub encoding"):
+        gh_none_enc._get_file_and_sha("projects/alpha-app/inbox/big.md")
+
+
+def test_read_remote_inbox_ignores_stray_malformed_filename() -> None:
+    from ecosystem_hub_mcp.sync import read_remote_inbox
+
+    class StubBackend:
+        backend_name = "local"
+
+        def list_inbox_plans(self, project_slug: str | None = None) -> list[str]:
+            return [
+                "stray-no-double-underscore.md",
+                "alpha-app__valid-plan-20261205-0900.md",
+            ]
+
+        def read_inbox_plan(self, filename: str) -> str:
+            assert filename == "alpha-app__valid-plan-20261205-0900.md"
+            return "---\nproject_slug: alpha-app\nstatus: approved\n---\n\n# Valid\n"
+
+    res = read_remote_inbox(StubBackend(), project_slug="alpha-app", latest=True)  # type: ignore[arg-type]
+    assert res["filename"] == "alpha-app__valid-plan-20261205-0900.md"
+
+
+def test_etag_cache_and_audit_jsonl_owner_only_permissions(tmp_path: Path) -> None:
+    import os
+    import stat
+    from ecosystem_hub_mcp.auto_handoff import _append_audit_record
+
+    if os.name != "posix":
+        pytest.skip("POSIX permission mode bits check only")
+
+    cache_path = tmp_path / "state" / "etags.json"
+    gh = _in_memory_github_backend({}, etag_cache_path=cache_path)
+    assert gh.list_inbox_plans() == []
+    cache_mode = stat.S_IMODE(cache_path.stat().st_mode)
+    assert cache_mode == 0o600
+    assert not any(p.name.endswith(".tmp") for p in cache_path.parent.iterdir())
+
+    audit_path = tmp_path / "state" / "auto-handoff.jsonl"
+    _append_audit_record(audit_path, {"ts": "2026-12-05T00:00:00+00:00", "woken": False})
+    audit_mode = stat.S_IMODE(audit_path.stat().st_mode)
+    assert audit_mode == 0o600

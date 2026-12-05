@@ -59,7 +59,7 @@ def sync_packages(
         pkg_dir = (repo_root / pkg).resolve()
         if not pkg_dir.is_dir():
             raise RuntimeError(f"Expected package directory does not exist: {pkg_dir}")
-        cmd = [uv_cmd, "--directory", str(pkg_dir), "sync", "--python", "3.12"]
+        cmd = [uv_cmd, "--directory", str(pkg_dir), "sync", "--frozen", "--python", "3.12"]
         if not dry_run:
             runner(cmd, check=True)
         results.append({"package": pkg, "command": cmd, "dry_run": dry_run})
@@ -186,6 +186,7 @@ def install_auto_handoff(
         "--directory",
         str(hub_dir),
         "run",
+        "--frozen",
         "--python",
         "3.12",
         "handoff-sync",

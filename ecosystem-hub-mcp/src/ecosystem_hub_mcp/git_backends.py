@@ -20,6 +20,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 from typing import Any, Callable
 import urllib.error
 import urllib.parse
@@ -485,19 +486,75 @@ class GitHubRepoBackend(_ProjectTreeHubBase):
             data = json.dumps(payload).encode("utf-8")
         return self._transport(method, url, headers, data)
 
+    @staticmethod
+    def _extract_etag(headers: dict[str, str]) -> str:
+        for hdr_name, hdr_val in headers.items():
+            if hdr_name.lower() == "etag" and isinstance(hdr_val, str) and hdr_val.strip():
+                return hdr_val.strip()
+        return ""
+
+    @staticmethod
+    def _atomic_write_etag_cache(cache_path: Path, payload: dict[str, Any]) -> None:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{cache_path.name}.",
+            suffix=".tmp",
+            dir=str(cache_path.parent),
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(payload, indent=2, sort_keys=True))
+            os.replace(tmp_name, cache_path)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
+
     def ensure_private_repo(self) -> None:
         """Fail closed if require_private=True and GitHub reports a non-private repository."""
         if not self.require_private or self._verified_private:
             return
-        resp = self._request("GET", f"/repos/{self.repo}")
+        repo_key = f"repo:{self.repo}"
+        cached_private_etag: str | None = None
+        extra_headers: dict[str, str] | None = None
+        if self.etag_cache_path is not None:
+            raw_entry = self._load_etag_cache().get(repo_key)
+            if (
+                isinstance(raw_entry, dict)
+                and raw_entry.get("private") is True
+                and isinstance(raw_entry.get("etag"), str)
+                and raw_entry["etag"].strip()
+            ):
+                cached_private_etag = raw_entry["etag"].strip()
+                extra_headers = {"If-None-Match": cached_private_etag}
+
+        resp = self._request("GET", f"/repos/{self.repo}", extra_headers=extra_headers)
+        if resp.status == 304:
+            if cached_private_etag is None:
+                raise LintError(
+                    f"GitHub privacy check returned HTTP 304 for '{self.repo}' without a cached private entry."
+                )
+            self._verified_private = True
+            return
         if resp.status >= 400:
             raise LintError(f"GitHub privacy check failed for '{self.repo}' (HTTP {resp.status}).")
         data = _decode_json(resp, "GitHub repository metadata API")
         if not isinstance(data, dict) or data.get("private") is not True:
+            if self.etag_cache_path is not None:
+                cache = self._load_etag_cache()
+                if repo_key in cache:
+                    del cache[repo_key]
+                    self._atomic_write_etag_cache(self.etag_cache_path, cache)
             raise LintError(
                 f"Refusing auto-pull on non-private GitHub hub '{self.repo}'. "
                 "Hub repos MUST be private (or pass --allow-public-hub explicitly for synthetic tests)."
             )
+        if self.etag_cache_path is not None:
+            resp_etag = self._extract_etag(resp.headers)
+            if resp_etag:
+                cache = self._load_etag_cache()
+                cache[repo_key] = {"etag": resp_etag, "private": True}
+                self._atomic_write_etag_cache(self.etag_cache_path, cache)
         self._verified_private = True
 
     def _etag_cache_key(self) -> str:
@@ -517,10 +574,7 @@ class GitHubRepoBackend(_ProjectTreeHubBase):
             return
         cache = self._load_etag_cache()
         cache[key] = {"etag": etag, "files": list(files)}
-        self.etag_cache_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = self.etag_cache_path.parent / f".{self.etag_cache_path.name}.tmp.{os.getpid()}"
-        tmp_path.write_text(json.dumps(cache, indent=2, sort_keys=True), encoding="utf-8")
-        os.replace(tmp_path, self.etag_cache_path)
+        self._atomic_write_etag_cache(self.etag_cache_path, cache)
 
     def _invalidate_etag_cache(self) -> None:
         if self.etag_cache_path is None or not self.etag_cache_path.is_file():
@@ -530,9 +584,7 @@ class GitHubRepoBackend(_ProjectTreeHubBase):
         if key not in cache:
             return
         del cache[key]
-        tmp_path = self.etag_cache_path.parent / f".{self.etag_cache_path.name}.tmp.{os.getpid()}"
-        tmp_path.write_text(json.dumps(cache, indent=2, sort_keys=True), encoding="utf-8")
-        os.replace(tmp_path, self.etag_cache_path)
+        self._atomic_write_etag_cache(self.etag_cache_path, cache)
 
     def _list_repo_files(self, *, use_etag: bool = True) -> list[str]:
         self.ensure_private_repo()
@@ -576,11 +628,7 @@ class GitHubRepoBackend(_ProjectTreeHubBase):
             if isinstance(entry, dict) and entry.get("type") == "blob" and isinstance(entry.get("path"), str)
         ]
         if self.etag_cache_path is not None:
-            resp_etag = ""
-            for hdr_name, hdr_val in resp.headers.items():
-                if hdr_name.lower() == "etag" and isinstance(hdr_val, str) and hdr_val.strip():
-                    resp_etag = hdr_val.strip()
-                    break
+            resp_etag = self._extract_etag(resp.headers)
             if resp_etag:
                 self._save_etag_cache(cache_key, resp_etag, files)
         return files
@@ -594,10 +642,16 @@ class GitHubRepoBackend(_ProjectTreeHubBase):
         if resp.status >= 400:
             raise LintError(f"GitHub read failed for '{rel_path}' (HTTP {resp.status}).")
         data = _decode_json(resp, "GitHub contents API")
-        if not isinstance(data, dict) or "content" not in data or "sha" not in data:
+        if not isinstance(data, dict) or not isinstance(data.get("content"), str) or "sha" not in data:
             raise LintError(f"Unexpected GitHub response reading '{rel_path}'.")
-        raw_b64 = str(data["content"]).replace("\n", "")
-        text = base64.b64decode(raw_b64).decode("utf-8")
+        encoding = data.get("encoding")
+        if encoding is not None and encoding != "base64":
+            raise LintError(f"Unsupported GitHub encoding '{encoding}' reading '{rel_path}'.")
+        raw_b64 = data["content"].replace("\r", "").replace("\n", "")
+        try:
+            text = base64.b64decode(raw_b64, validate=True).decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise LintError(f"Invalid base64 or non-UTF-8 content reading '{rel_path}': {exc}") from exc
         return text, str(data["sha"])
 
     def _read_text_file(self, rel_path: str) -> str | None:

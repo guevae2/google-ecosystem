@@ -134,8 +134,14 @@ def _load_woken_receipts(jsonl_path: Path) -> set[tuple[str, str]]:
 
 def _append_audit_record(jsonl_path: Path, record: dict[str, Any]) -> None:
     jsonl_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(jsonl_path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    line = json.dumps(record, ensure_ascii=False) + "\n"
+    if os.name == "posix":
+        fd = os.open(jsonl_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    else:
+        with open(jsonl_path, "a", encoding="utf-8") as fh:
+            fh.write(line)
 
 
 def _utc_iso_now() -> str:
@@ -626,8 +632,8 @@ def render_auto_handoff_schedule(
         sidecar_path = base_cfg / "sidecars" / "hub-watcher" / "sidecar.json"
         files[str(sidecar_path)] = json.dumps(payload, indent=2) + "\n"
         notes.append(
-            f"Enable 'sidecars.hub-watcher.enabled: true' in {base_cfg / 'config.json'}"
-            + (" (with projectId set for Mode 2 agentapi new-conversation)." if wake == "review" else ".")
+            f"Open Antigravity Automations (sidecar://dashboard) and enable '{display_name}'"
+            + (" (with a bound projectId for Mode 2 agentapi new-conversation)." if wake == "review" else ".")
         )
     elif target == "systemd":
         base_dir = (

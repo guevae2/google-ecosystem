@@ -556,11 +556,19 @@ def read_remote_inbox(
 ) -> dict[str, Any]:
     """Read-only fetch of one Hub inbox Markdown file by name or `--latest`."""
     valid_slug = slugify_segment(project_slug, "project_slug")
-    candidates = [
-        name
-        for name in remote_backend.list_inbox_plans()
-        if validate_inbox_filename(name)[0] == valid_slug
-    ]
+    raw_names = (
+        remote_backend.list_inbox_plans(valid_slug)
+        if hasattr(remote_backend, "_list_repo_files")
+        else remote_backend.list_inbox_plans()
+    )
+    candidates: list[str] = []
+    for name in raw_names:
+        try:
+            slug, _title = validate_inbox_filename(name)
+        except LintError:
+            continue
+        if slug == valid_slug:
+            candidates.append(name)
     if not candidates:
         raise FileNotFoundError(f"No inbox plans found for project '{valid_slug}'.")
 
