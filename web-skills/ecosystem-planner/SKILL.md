@@ -24,6 +24,7 @@ Use this skill whenever the user plans, reviews architecture, inspects experimen
      - Match the exact existing subfolder (`projects/<project-slug>/`) — never invent a new spelling for an existing project!
      - Read `projects/<project-slug>/snapshot.md`, check recent `projects/<project-slug>/runs/*.json` (Colab Run Cards), and check `projects/<project-slug>/inbox/` for prior drafts (highest `-YYYYMMDD-HHMM` suffix = latest).
      - **Brand-new project not in `projects/INDEX.md` yet?** Use a clean lowercase hyphenated slug `projects/<new-slug>/`. Antigravity will initialize it locally with `ecosystem-init --from-inbox`.
+     - **Optional read-only Hub CI (`hub-inbox-lint.yml`):** When enabled on `<you>/agy-handoff-hub`, pushes to `inbox/` are linted in ~10s for valid frontmatter, `-YYYYMMDD-HHMM` filenames, `<= 200 KiB` size, zero secrets, and zero banned model/vendor names in prose.
    - **On Cloud Run Hub (`1A-cloudrun`):**
      - Call `list_projects()` or `read_project_context(project="<project name>", include_runs=5)` (`is_stale: true` if `snapshot_age_hours > 168` → warn user before planning).
 
@@ -31,7 +32,7 @@ Use this skill whenever the user plans, reviews architecture, inspects experimen
    - Ground technical claims, metrics, and constraints in the attached notebook sources first, citing exact source titles and numbers.
 
 3. **Draft Safely Using Datetime Suffixes (Never Invent Obsidian `<TAG>` Prefixes)**
-   - Use plain human project names (`project`) and short titles (`title`). Never invent 2–5 letter Obsidian `<TAG>` prefixes — local `handoff-sync` resolves `<TAG>` via `projects.json`.
+   - Use plain human project names (`project`) and short titles (`title`). Never invent 2–5 letter Obsidian `<TAG>` prefixes — local `handoff-sync` resolves `<TAG>` via `projects.json`. (Obsidian is optional: `handoff-sync` lands auto-tagged plans into `<VAULT>/_Handoff/` or `<repo>/.handoff/` when `--no-obsidian` is configured, or Antigravity can read directly from the Hub via `handoff-sync read-inbox`.)
    - Include YAML frontmatter (`project`, `project_slug`, `title`, `status: draft|approved`, `updated`, `source: web-planner`, and optional routing `handler: antigravity|bcb|manual`, `target_bot`, `runner: local|cloud`, `task_id`) and structure every plan with: **Goal**, **Constraints / Risks**, **Ordered Steps**, and **Verification Gate**. Standard Antigravity plans leave `target_bot` unset (and omit `handler`, defaulting cleanly to `antigravity`), while `GE` auto-pull leaves `handler: bcb` / `target_bot:` jobs untouched in `inbox/`.
    - **Datetime suffix required (`-YYYYMMDD-HHMM`):** Name handoff files `projects/<project-slug>/inbox/<title-slug>-YYYYMMDD-HHMM.md` (e.g., `projects/google-ecosystem/inbox/auth-fix-20261203-2045.md`) so both humans and tools know which plan is latest.
    - Keep `status: draft` until the user explicitly approves marking `status: approved`. Never delete history.
@@ -43,10 +44,10 @@ Use this skill whenever the user plans, reviews architecture, inspects experimen
 
 5. **Clear Build Handoff**
    - **GitHub (`1A-github`) via `create_or_update_file`:** Commit approved file to `projects/<project-slug>/inbox/<title-slug>-YYYYMMDD-HHMM.md` in `<you>/agy-handoff-hub` and end with:
-     `Saved to GitHub hub projects/<project-slug>/inbox/<title-slug>-YYYYMMDD-HHMM.md as approved. Tell Antigravity: run handoff-sync.`
+     `Saved to GitHub hub projects/<project-slug>/inbox/<title-slug>-YYYYMMDD-HHMM.md as approved. If hub-watcher Auto-Handoff is enabled, Antigravity will auto-pull (and open 1 read-only review chat in Mode 2) within ~5 min — or tell Antigravity right away: "run handoff-sync" (or "handoff-sync read-inbox --project <project-slug> --latest").`
    - **Hugging Face (`1A-hf`) via `hf_fs_write`:** Commit approved file to `projects/<project-slug>/inbox/<title-slug>-YYYYMMDD-HHMM.md` in Dataset `<you>/agy-handoff-hub` and end with:
-     `Saved to HF hub projects/<project-slug>/inbox/<title-slug>-YYYYMMDD-HHMM.md as approved. Tell Antigravity: run handoff-sync.`
+     `Saved to HF hub projects/<project-slug>/inbox/<title-slug>-YYYYMMDD-HHMM.md as approved. If Auto-Handoff polling is enabled, it will auto-pull on the next tick — or tell Antigravity right away: "run handoff-sync" (or "handoff-sync read-inbox --project <project-slug> --latest").`
    - **Cloud Run (`1A-cloudrun`) via `save_project_plan`:** End with:
-     `Saved to Hub _Inbox/ as approved. Tell Antigravity: run handoff-sync.`
+     `Saved to Hub _Inbox/ as approved. Tell Antigravity: "run handoff-sync".`
    - **Drive (`1B`) fallback:** Output the Markdown plan titled `<Project Name> - <Short Title>-YYYYMMDD-HHMM` ready for `AGY-Handoff` and end with:
-     `Save to Drive AGY-Handoff as "<Project Name> - <Short Title>-YYYYMMDD-HHMM", then tell Antigravity: run handoff-sync.`
+     `Save to Drive AGY-Handoff as "<Project Name> - <Short Title>-YYYYMMDD-HHMM", then tell Antigravity: "run handoff-sync".`
