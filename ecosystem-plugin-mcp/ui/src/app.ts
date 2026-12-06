@@ -9,10 +9,14 @@ import { PluginRpc } from "./rpc";
 import type {
   BadgeTone,
   DashboardState,
+  DetourPromptResult,
+  EmbeddingProvider,
   ExecutionMode,
   HelperDraftState,
   IconName,
   InboxNote,
+  MemoryRouterDraftState,
+  MemoryRouterMode,
   MutationPreview,
   PollInterval,
   ProjectInfo,
@@ -22,7 +26,7 @@ import type {
 } from "./types";
 
 const rootEl = document.getElementById("app-root")!;
-const app = new App({ name: "Google Ecosystem", version: "2.0.1" });
+const app = new App({ name: "Google Ecosystem", version: "2.1.0" });
 const rpc = new PluginRpc(app);
 
 // Three isolated mount layers keep toasts & modals from wiping form inputs or scroll position.
@@ -43,11 +47,14 @@ interface AppViewState {
   toasts: ToastItem[];
   detourGoal: string;
   detourOutput: string;
+  notebookPromptOutput: string;
+  lastDetourResult: DetourPromptResult | null;
   roughNoteInput: string;
   triageOutput: string;
   triageOpen: boolean;
   diagOpen: boolean;
   helperDraft: HelperDraftState | null;
+  memoryDraft: MemoryRouterDraftState | null;
   jobLogId: string;
   jobLogOffset: number;
   jobLogText: string;
@@ -63,11 +70,14 @@ const view: AppViewState = {
   toasts: [],
   detourGoal: "",
   detourOutput: "",
+  notebookPromptOutput: "",
+  lastDetourResult: null,
   roughNoteInput: "",
   triageOutput: "",
   triageOpen: false,
   diagOpen: false,
   helperDraft: null,
+  memoryDraft: null,
   jobLogId: "",
   jobLogOffset: 0,
   jobLogText: "",
@@ -180,6 +190,21 @@ function syncHelperDraftFromData(data: DashboardState, force = false): void {
   };
 }
 
+function syncMemoryDraftFromData(data: DashboardState, force = false): void {
+  if (!force && view.memoryDraft?.dirty) return;
+  const m = data.memory_router;
+  view.memoryDraft = {
+    mode: m?.mode ?? "off",
+    embedding_provider: m?.embedding_provider ?? "gemini",
+    embedding_model: m?.embedding_model ?? "gemini-embedding-2",
+    embedding_dim: m?.embedding_dim ?? 768,
+    embedding_endpoint: m?.embedding_endpoint ?? "",
+    decision_model: m?.decision_model ?? "gemini-decision-1",
+    credential_env: m?.credential_env ?? "GEMINI_API_KEY",
+    dirty: false,
+  };
+}
+
 function formatShortTime(iso: string | null | undefined): string {
   if (!iso) return "";
   const dt = new Date(iso);
@@ -217,8 +242,12 @@ async function refreshState(silent = false): Promise<void> {
   try {
     // Always fetch the full global snapshot so KPI strip & Project Filter stay accurate.
     const fresh = await rpc.getState("");
+    if (!fresh || !Array.isArray(fresh.projects)) {
+      throw new Error("Received incomplete dashboard state from plugin server.");
+    }
     view.data = fresh;
     syncHelperDraftFromData(fresh);
+    syncMemoryDraftFromData(fresh);
     if (view.selectedProject && !fresh.projects.some((p) => p.slug === view.selectedProject)) {
       view.selectedProject = "";
     } else if (!view.selectedProject && fresh.selected_project && fresh.projects.some((p) => p.slug === fresh.selected_project)) {
@@ -284,7 +313,15 @@ async function confirmPending(): Promise<void> {
     if (pending.action === "configure_helper" && view.helperDraft) {
       view.helperDraft.dirty = false;
     }
-    pushToast(pending.summary, "success");
+    if (pending.action === "configure_memory_router" && view.memoryDraft) {
+      view.memoryDraft.dirty = false;
+    }
+    let toastMsg = pending.summary;
+    if (pending.action === "reindex_memory" && res.reindex && typeof res.reindex === "object") {
+      const rx = res.reindex as Record<string, unknown>;
+      toastMsg = `Indexed ${String(rx.indexed_docs ?? 0)} docs (${String(rx.embedded_new ?? 0)} new, ${String(rx.reused_vectors ?? 0)} cached).`;
+    }
+    pushToast(toastMsg, "success");
     view.busy = false;
     await refreshState(true);
     return;
@@ -793,13 +830,22 @@ function renderResearchTab(data: DashboardState): HTMLElement {
   const leftCol = el("div", { className: "stack" });
   const rightCol = el("div", { className: "stack" });
 
-  const slugOptions = data.projects.map((p) =>
-    el("option", { text: `${p.tag} · ${p.project}`, attrs: { value: p.slug } }),
-  );
+  const slugOptions = [
+    el("option", {
+      text:
+        data.memory_router?.mode === "decision_and_embedding"
+          ? "Auto-detect project (gemini-decision-1)"
+          : "Auto-detect project (local match)",
+      attrs: { value: "" },
+    }),
+    ...data.projects.map((p) =>
+      el("option", { text: `${p.tag} · ${p.project}`, attrs: { value: p.slug } }),
+    ),
+  ];
   const projSelect = el("select", {
     className: "input",
     attrs: { "aria-label": "Target project for research" },
-    children: slugOptions.length
+    children: data.projects.length
       ? slugOptions
       : [el("option", { text: "No registered project", attrs: { value: "" } })],
   }) as HTMLSelectElement;
@@ -807,7 +853,7 @@ function renderResearchTab(data: DashboardState): HTMLElement {
   const targetDefault =
     view.selectedProject && data.projects.some((p) => p.slug === view.selectedProject)
       ? view.selectedProject
-      : data.projects[0]?.slug || "";
+      : "";
   projSelect.value = targetDefault;
   projSelect.addEventListener("change", () => {
     void setSelectedProject(projSelect.value);
@@ -822,49 +868,71 @@ function renderResearchTab(data: DashboardState): HTMLElement {
     view.detourGoal = goalInput.value;
   });
 
+  const mrSummary = data.memory_router;
+  const routerBadgeText =
+    mrSummary?.mode === "decision_and_embedding"
+      ? `${mrSummary.decision_model} + ${mrSummary.embedding_model}`
+      : mrSummary?.mode === "embedding_only"
+        ? mrSummary.embedding_model
+        : "0 tokens";
+
   const trackBCard = el("div", {
     className: "subcard",
     children: [
       el("div", {
         className: "row-between",
         children: [
-          el("span", { className: "card-title", text: "Track B · Web Planner" }),
-          badge("0 tokens", "success"),
+          el("span", { className: "card-title", text: "Track B · Notebook + Web App" }),
+          badge(routerBadgeText, mrSummary?.mode === "off" || !mrSummary ? "success" : "accent"),
         ],
       }),
       el("div", {
         className: "subtle-meta",
-        text: "Build a grounded prompt for your browser planner and copy in one click.",
+        text: "Generates BOTH 1-click prompts (Notebook search <= 900 chars + Web App plan) enriched with cross-project memory.",
       }),
       el("div", {
         className: "row",
         children: [
           el("button", {
-            className: data.deep_research.enabled ? "btn btn-secondary" : "btn btn-primary",
+            className: "btn btn-primary",
             attrs: { type: "button", ...(data.projects.length ? {} : { disabled: "true" }) },
-            children: [svgIcon("spark", 13), "Generate Prompt"],
+            children: [svgIcon("spark", 13), "Generate Smart Prompts"],
             onClick: async () => {
               const slug = projSelect.value;
-              if (!slug || !goalInput.value.trim()) {
-                pushToast("Select a project and enter a goal first.", "info");
+              const goal = goalInput.value.trim();
+              if (!goal) {
+                pushToast("Enter a goal description first.", "info");
                 return;
               }
               try {
-                const res = await rpc.generateDetourPrompt(slug, goalInput.value.trim());
+                const res = await rpc.generateDetourPrompt(slug, goal);
+                view.lastDetourResult = res;
                 view.detourOutput = res.prompt;
+                view.notebookPromptOutput = res.notebook_search_prompt || "";
                 renderMain();
-                pushToast(`Generated Track B prompt for ${res.project}.`, "success");
+                const routedMsg = res.decision?.used_decision_model
+                  ? `Routed to ${res.project} via gemini-decision-1 (risk ${res.decision.risk_score}/5).`
+                  : `Generated Notebook + Web App prompts for ${res.project}.`;
+                pushToast(routedMsg, "success");
               } catch (err) {
                 pushToast(err instanceof Error ? err.message : String(err), "error");
               }
             },
           }),
+          view.notebookPromptOutput
+            ? el("button", {
+                className: "btn btn-secondary",
+                attrs: { type: "button" },
+                children: [svgIcon("copy", 13), "Copy Notebook"],
+                onClick: () => void copyText(view.notebookPromptOutput, "Notebook search prompt"),
+              })
+            : null,
           view.detourOutput
             ? el("button", {
-                className: "btn btn-ghost",
+                className: "btn btn-secondary",
                 attrs: { type: "button" },
-                children: [svgIcon("copy", 13), "Copy"],
-                onClick: () => void copyText(view.detourOutput, "Track B prompt"),
+                children: [svgIcon("copy", 13), "Copy Web App"],
+                onClick: () => void copyText(view.detourOutput, "Web App plan prompt"),
               })
             : null,
         ],
@@ -878,7 +946,7 @@ function renderResearchTab(data: DashboardState): HTMLElement {
       el("div", {
         className: "row-between",
         children: [
-          el("span", { className: "card-title", text: "Track A · Deep Research" }),
+          el("span", { className: "card-title", text: "Track A · Deep Research API" }),
           badge(
             `${data.deep_research.daily_count}/${data.deep_research.daily_job_cap} today`,
             data.deep_research.enabled ? "accent" : "neutral",
@@ -888,18 +956,18 @@ function renderResearchTab(data: DashboardState): HTMLElement {
       el("div", {
         className: "subtle-meta",
         text: data.deep_research.enabled
-          ? "API key detected — runs async research, stages Notebook, commits approved plan."
-          : `Set ${data.deep_research.credential_env || "GEMINI_API_KEY"} in environment to enable hands-free Track A.`,
+          ? "Optional API autopilot — runs async research, stages Notebook, commits approved plan."
+          : `Optional: set ${data.deep_research.credential_env || "GEMINI_API_KEY"} for API-driven Track A.`,
       }),
       el("div", {
         className: "row",
         children: [
           el("button", {
-            className: data.deep_research.enabled ? "btn btn-primary" : "btn btn-secondary",
+            className: "btn btn-secondary",
             attrs: { type: "button", ...(data.projects.length && !view.busy ? {} : { disabled: "true" }) },
             children: [svgIcon("research", 13), "Launch Deep Research"],
             onClick: () => {
-              const slug = projSelect.value;
+              const slug = projSelect.value || data.projects[0]?.slug || "";
               const goal = goalInput.value.trim();
               if (!slug || !goal) {
                 pushToast("Select a project and enter a goal first.", "info");
@@ -913,6 +981,70 @@ function renderResearchTab(data: DashboardState): HTMLElement {
     ],
   });
 
+  const detour = view.lastDetourResult;
+  const insightBox = detour
+    ? el("div", {
+        className: "subcard",
+        children: [
+          el("div", {
+            className: "row-between",
+            children: [
+              el("span", { className: "card-title", text: `Route & Memory · ${detour.project}` }),
+              el("div", {
+                className: "row",
+                children: [
+                  detour.decision
+                    ? badge(
+                        detour.decision.recommended_route === "review_existing_plan"
+                          ? "Possible Duplicate"
+                          : detour.decision.recommended_route === "direct_build"
+                            ? "Direct Build Ready"
+                            : "Track B Research",
+                        detour.decision.is_duplicate
+                          ? "warn"
+                          : detour.decision.recommended_route === "direct_build"
+                            ? "success"
+                            : "accent",
+                      )
+                    : null,
+                  detour.decision
+                    ? badge(
+                        `Risk ${detour.decision.risk_score}/5`,
+                        detour.decision.risk_score >= 4 ? "danger" : detour.decision.risk_score >= 3 ? "warn" : "neutral",
+                      )
+                    : null,
+                  badge(detour.used_embeddings ? "Vector recall" : "Local recall", "neutral"),
+                ],
+              }),
+            ],
+          }),
+          detour.memory_hits && detour.memory_hits.length > 0
+            ? el("div", {
+                className: "stack",
+                children: detour.memory_hits.map((hit) =>
+                  el("div", {
+                    className: "diag-row",
+                    children: [
+                      el("span", {
+                        className: "diag-key",
+                        text: `[${hit.project_slug}] ${hit.title}`,
+                      }),
+                      el("span", {
+                        className: "diag-val",
+                        text: `${hit.kind} · ${Math.round(hit.score * 100)}%`,
+                      }),
+                    ],
+                  }),
+                ),
+              })
+            : el("div", {
+                className: "subtle-meta",
+                text: "No closely matching past notes found across registered projects.",
+              }),
+        ],
+      })
+    : null;
+
   leftCol.appendChild(
     el("div", {
       className: "card",
@@ -921,6 +1053,30 @@ function renderResearchTab(data: DashboardState): HTMLElement {
         el("div", { className: "field", children: [el("label", { text: "Project" }), projSelect] }),
         el("div", { className: "field", children: [el("label", { text: "Goal" }), goalInput] }),
         el("div", { className: "track-grid", children: [trackBCard, trackACard] }),
+        insightBox,
+        view.notebookPromptOutput
+          ? el("div", {
+              className: "stack",
+              children: [
+                el("div", {
+                  className: "row-between",
+                  children: [
+                    el("span", {
+                      className: "section-label",
+                      text: `Step 1 · Notebook Search Prompt (${view.notebookPromptOutput.length}/900 chars)`,
+                    }),
+                    el("button", {
+                      className: "btn btn-ghost",
+                      attrs: { type: "button" },
+                      children: [svgIcon("copy", 13), "Copy Notebook Prompt"],
+                      onClick: () => void copyText(view.notebookPromptOutput, "Notebook search prompt"),
+                    }),
+                  ],
+                }),
+                el("pre", { className: "pre-box", text: view.notebookPromptOutput }),
+              ],
+            })
+          : null,
         view.detourOutput
           ? el("div", {
               className: "stack",
@@ -928,12 +1084,12 @@ function renderResearchTab(data: DashboardState): HTMLElement {
                 el("div", {
                   className: "row-between",
                   children: [
-                    el("span", { className: "section-label", text: "Generated Track B Prompt" }),
+                    el("span", { className: "section-label", text: "Step 2 · Gemini Web App Plan Prompt" }),
                     el("button", {
                       className: "btn btn-ghost",
                       attrs: { type: "button" },
-                      children: [svgIcon("copy", 13), "Copy Prompt"],
-                      onClick: () => void copyText(view.detourOutput, "Track B prompt"),
+                      children: [svgIcon("copy", 13), "Copy Web App Prompt"],
+                      onClick: () => void copyText(view.detourOutput, "Web App plan prompt"),
                     }),
                   ],
                 }),
@@ -1410,7 +1566,215 @@ function renderSettingsTab(data: DashboardState): HTMLElement {
   }
 
   grid.appendChild(el("div", { className: "card", children: helperChildren }));
+
+  // Card 3: v2.1 Cross-Project Memory & Decision Router (gemini-embedding-2 + gemini-decision-1)
+  if (!view.memoryDraft) {
+    syncMemoryDraftFromData(data, true);
+  }
+  const mrDraft = view.memoryDraft!;
+  const savedMr = data.memory_router;
+  const mrChanged =
+    mrDraft.mode !== (savedMr?.mode ?? "off") ||
+    mrDraft.embedding_provider !== (savedMr?.embedding_provider ?? "gemini") ||
+    mrDraft.embedding_model !== (savedMr?.embedding_model ?? "gemini-embedding-2") ||
+    mrDraft.embedding_dim !== (savedMr?.embedding_dim ?? 768) ||
+    mrDraft.embedding_endpoint !== (savedMr?.embedding_endpoint ?? "") ||
+    mrDraft.decision_model !== (savedMr?.decision_model ?? "gemini-decision-1") ||
+    mrDraft.credential_env !== (savedMr?.credential_env ?? "GEMINI_API_KEY");
+
+  const mrModeSeg = segmentedControl<MemoryRouterMode>({
+    ariaLabel: "Memory and decision router mode",
+    value: mrDraft.mode,
+    compact: true,
+    disabled: view.busy,
+    options: [
+      { value: "off", label: "Off (0 tok)" },
+      { value: "embedding_only", label: "Embeddings" },
+      { value: "decision_and_embedding", label: "Decision + Embeddings" },
+    ],
+    onChange: (next) => {
+      mrDraft.mode = next;
+      mrDraft.dirty = true;
+      renderMain();
+    },
+  });
+
+  const mrChildren: Array<Node | null> = [
+    el("div", {
+      className: "card-head",
+      children: [
+        el("span", { className: "card-title", text: "Memory & Decision Router (Track B)" }),
+        el("div", {
+          className: "row",
+          children: [
+            badge(
+              `${savedMr?.indexed_docs ?? 0} docs indexed`,
+              (savedMr?.indexed_docs ?? 0) > 0 ? "success" : "neutral",
+            ),
+            badge(
+              mrDraft.mode === "off"
+                ? "Off"
+                : savedMr?.credential_present
+                  ? "Key detected"
+                  : "Env unset",
+              mrDraft.mode === "off" ? "neutral" : savedMr?.credential_present ? "success" : "warn",
+            ),
+          ],
+        }),
+      ],
+    }),
+    mrModeSeg,
+  ];
+
+  if (mrDraft.mode !== "off") {
+    const embProvSeg = segmentedControl<EmbeddingProvider>({
+      ariaLabel: "Embedding provider",
+      value: mrDraft.embedding_provider,
+      compact: true,
+      disabled: view.busy,
+      options: [
+        { value: "gemini", label: "Google AI Studio (gemini-embedding-2)" },
+        { value: "openai_compatible", label: "Local OpenAI-Compatible" },
+      ],
+      onChange: (next) => {
+        mrDraft.embedding_provider = next;
+        mrDraft.dirty = true;
+        renderMain();
+      },
+    });
+
+    const embModelInput = el("input", {
+      className: "input mono",
+      attrs: { type: "text", placeholder: "gemini-embedding-2" },
+    }) as HTMLInputElement;
+    embModelInput.value = mrDraft.embedding_model;
+    embModelInput.addEventListener("input", () => {
+      mrDraft.embedding_model = embModelInput.value;
+      mrDraft.dirty = true;
+    });
+
+    const decModelInput = el("input", {
+      className: "input mono",
+      attrs: { type: "text", placeholder: "gemini-decision-1" },
+    }) as HTMLInputElement;
+    decModelInput.value = mrDraft.decision_model;
+    decModelInput.addEventListener("input", () => {
+      mrDraft.decision_model = decModelInput.value;
+      mrDraft.dirty = true;
+    });
+
+    const mrEnvInput = el("input", {
+      className: "input mono",
+      attrs: { type: "text", placeholder: "GEMINI_API_KEY" },
+    }) as HTMLInputElement;
+    mrEnvInput.value = mrDraft.credential_env;
+    mrEnvInput.addEventListener("input", () => {
+      mrDraft.credential_env = mrEnvInput.value;
+      mrDraft.dirty = true;
+    });
+
+    const dimSeg = segmentedControl<"768" | "1536" | "3072">({
+      ariaLabel: "Embedding vector dimensions",
+      value: (String(mrDraft.embedding_dim) === "1536" || String(mrDraft.embedding_dim) === "3072"
+        ? String(mrDraft.embedding_dim)
+        : "768") as "768" | "1536" | "3072",
+      compact: true,
+      disabled: view.busy,
+      options: [
+        { value: "768", label: "768d (Compact)" },
+        { value: "1536", label: "1536d" },
+        { value: "3072", label: "3072d (Full)" },
+      ],
+      onChange: (next) => {
+        mrDraft.embedding_dim = Number(next);
+        mrDraft.dirty = true;
+        renderMain();
+      },
+    });
+
+    mrChildren.push(
+      el("div", { className: "field", children: [el("label", { text: "Embedding Provider" }), embProvSeg] }),
+      el("div", { className: "field", children: [el("label", { text: "Embedding Model" }), embModelInput] }),
+      el("div", { className: "field", children: [el("label", { text: "Vector Dimensions (MRL)" }), dimSeg] }),
+    );
+
+    if (mrDraft.embedding_provider === "openai_compatible") {
+      const embUrlInput = el("input", {
+        className: "input",
+        attrs: { type: "text", placeholder: "http://127.0.0.1:11434/v1" },
+      }) as HTMLInputElement;
+      embUrlInput.value = mrDraft.embedding_endpoint;
+      embUrlInput.addEventListener("input", () => {
+        mrDraft.embedding_endpoint = embUrlInput.value;
+        mrDraft.dirty = true;
+      });
+      mrChildren.push(
+        el("div", { className: "field", children: [el("label", { text: "Embedding Endpoint URL" }), embUrlInput] }),
+      );
+    }
+
+    if (mrDraft.mode === "decision_and_embedding") {
+      mrChildren.push(
+        el("div", { className: "field", children: [el("label", { text: "Decision Model (0 output tokens)" }), decModelInput] }),
+      );
+    }
+
+    mrChildren.push(
+      el("div", {
+        className: "field",
+        children: [
+          el("label", { text: "API Key Env Var Name" }),
+          mrEnvInput,
+          el("div", {
+            className: "subtle-meta",
+            text: "Env-var name only (e.g. GEMINI_API_KEY). Zero secrets stored on disk.",
+          }),
+        ],
+      }),
+    );
+  } else {
+    mrChildren.push(
+      el("div", {
+        className: "muted",
+        text: "Off by default (0 API calls). Track B still generates both 1-click Notebook + Web App prompts using fast local keyword recall.",
+      }),
+    );
+  }
+
+  mrChildren.push(
+    el("div", {
+      className: "row",
+      children: [
+        mrChanged || mrDraft.mode !== "off"
+          ? el("button", {
+              className: "btn btn-primary",
+              attrs: { type: "button", ...(view.busy ? { disabled: "true" } : {}) },
+              text: "Save Router Settings",
+              onClick: () => {
+                void requestPreview("configure_memory_router", {
+                  mode: mrDraft.mode,
+                  embedding_provider: mrDraft.embedding_provider,
+                  embedding_model: mrDraft.embedding_model.trim() || "gemini-embedding-2",
+                  embedding_dim: mrDraft.embedding_dim,
+                  embedding_endpoint: mrDraft.embedding_endpoint.trim(),
+                  decision_model: mrDraft.decision_model.trim() || "gemini-decision-1",
+                  credential_env: mrDraft.credential_env.trim(),
+                });
+              },
+            })
+          : null,
+        el("button", {
+          className: "btn btn-secondary",
+          attrs: { type: "button", ...(view.busy ? { disabled: "true" } : {}) },
+          children: [svgIcon("refresh", 13), "Reindex Memory"],
+          onClick: () => void requestPreview("reindex_memory", {}),
+        }),
+      ],
+    }),
+  );
+
   wrap.appendChild(grid);
+  wrap.appendChild(el("div", { className: "card", children: mrChildren }));
 
   // Full-width collapsible Technical Diagnostics footer (progressive disclosure)
   const diagRows: Array<[string, string]> = [
@@ -1609,13 +1973,15 @@ function renderMain(): void {
   clearEl(mainMount);
   const data = view.data;
 
-  // Compute global KPI metrics
-  const readyCount = data ? data.inbox_notes.filter((n) => n.status === "approved").length : 0;
-  const openDraftPrCount = data ? data.builds.filter((b) => b.status === "draft_pr_open").length : 0;
-  const activeResearchCount = data
-    ? data.research_jobs.filter((r) => r.status === "queued" || r.status === "in_progress").length
-    : 0;
-  const quarantinedTotal = data ? data.quarantined.length : 0;
+  // Compute global KPI metrics (defensively handling optional arrays)
+  const inboxNotes = Array.isArray(data?.inbox_notes) ? data.inbox_notes : [];
+  const buildsList = Array.isArray(data?.builds) ? data.builds : [];
+  const researchList = Array.isArray(data?.research_jobs) ? data.research_jobs : [];
+  const quarantinedList = Array.isArray(data?.quarantined) ? data.quarantined : [];
+  const readyCount = inboxNotes.filter((n) => n.status === "approved").length;
+  const openDraftPrCount = buildsList.filter((b) => b.status === "draft_pr_open").length;
+  const activeResearchCount = researchList.filter((r) => r.status === "queued" || r.status === "in_progress").length;
+  const quarantinedTotal = quarantinedList.length;
 
   // 1. Calm Executive Header
   const hasErrorToast = view.toasts.some((t) => t.tone === "error");
@@ -1873,6 +2239,7 @@ app.ontoolresult = (result) => {
     initialResultWasFiltered = Boolean(payload.selected_project);
     view.data = payload;
     syncHelperDraftFromData(payload);
+    syncMemoryDraftFromData(payload);
     view.activeTab = payload.active_tab || view.activeTab;
     view.selectedProject = payload.selected_project || view.selectedProject;
     updateLogPolling();

@@ -17,6 +17,8 @@ VALID_POLL_INTERVALS = frozenset({"1m", "5m", "15m", "manual"})
 VALID_PROJECT_MODES = frozenset({"review", "auto_branch"})
 VALID_HELPER_MODES = frozenset({"off", "triage_preview"})
 VALID_HELPER_PROVIDERS = frozenset({"openai_compatible", "cloud_fast_tier"})
+VALID_MEMORY_ROUTER_MODES = frozenset({"off", "embedding_only", "decision_and_embedding"})
+VALID_EMBEDDING_PROVIDERS = frozenset({"gemini", "openai_compatible"})
 VALID_UI_TABS = frozenset({"projects", "inbox", "research", "builds", "settings"})
 
 ENV_VAR_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,63}$")
@@ -186,6 +188,15 @@ def _default_plugin_config() -> dict[str, Any]:
             "max_output_tokens": 512,
             "timeout_seconds": 20,
         },
+        "memory_router": {
+            "mode": "off",
+            "embedding_provider": "gemini",
+            "embedding_model": "gemini-embedding-2",
+            "embedding_dim": 768,
+            "embedding_endpoint": "",
+            "decision_model": "gemini-decision-1",
+            "credential_env": "GEMINI_API_KEY",
+        },
     }
 
 
@@ -211,6 +222,10 @@ class PluginConfigStore:
             "small_helper": {
                 **defaults["small_helper"],
                 **(data.get("small_helper") if isinstance(data.get("small_helper"), dict) else {}),
+            },
+            "memory_router": {
+                **defaults["memory_router"],
+                **(data.get("memory_router") if isinstance(data.get("memory_router"), dict) else {}),
             },
         }
         if not isinstance(merged.get("state_revision"), int) or merged["state_revision"] < 1:
@@ -322,6 +337,76 @@ class PluginConfigStore:
         )
         cfg = self.load()
         cfg["small_helper"] = normalized
+        return self._commit_with_revision(cfg, expected_revision)
+
+    @staticmethod
+    def normalize_memory_router_config(
+        *,
+        mode: str,
+        embedding_provider: str = "gemini",
+        embedding_model: str = "gemini-embedding-2",
+        embedding_dim: int = 768,
+        embedding_endpoint: str = "",
+        decision_model: str = "gemini-decision-1",
+        credential_env: str = "GEMINI_API_KEY",
+    ) -> dict[str, Any]:
+        """Validate and normalize v2.1 memory_router settings at a single shared boundary."""
+        if mode not in VALID_MEMORY_ROUTER_MODES:
+            raise StateValidationError(
+                f"Invalid memory_router mode '{mode}'. Expected one of {sorted(VALID_MEMORY_ROUTER_MODES)}."
+            )
+        if embedding_provider not in VALID_EMBEDDING_PROVIDERS:
+            raise StateValidationError(
+                f"Invalid embedding_provider '{embedding_provider}'. Expected one of {sorted(VALID_EMBEDDING_PROVIDERS)}."
+            )
+        clean_emb_model = str(embedding_model or "gemini-embedding-2").strip()[:120]
+        clean_dec_model = str(decision_model or "gemini-decision-1").strip()[:120]
+        for label, val in (("embedding_model", clean_emb_model), ("decision_model", clean_dec_model)):
+            if not val or any(ch in val for ch in ("\n", "\r", "\x00", "/", "..")):
+                raise StateValidationError(f"{label} must be a valid model identifier without path/control chars.")
+        try:
+            dim_int = int(embedding_dim)
+        except (TypeError, ValueError) as exc:
+            raise StateValidationError("embedding_dim must be an integer.") from exc
+        if not (128 <= dim_int <= 3072):
+            raise StateValidationError("embedding_dim must be between 128 and 3072.")
+        clean_endpoint = _validate_endpoint_url(embedding_endpoint)
+        if embedding_provider == "openai_compatible" and mode != "off" and not clean_endpoint:
+            raise StateValidationError("embedding_endpoint is required when embedding_provider='openai_compatible'.")
+        clean_env = _validate_credential_env(credential_env, allow_empty=True)
+        return {
+            "mode": mode,
+            "embedding_provider": embedding_provider,
+            "embedding_model": clean_emb_model,
+            "embedding_dim": dim_int,
+            "embedding_endpoint": clean_endpoint,
+            "decision_model": clean_dec_model,
+            "credential_env": clean_env,
+        }
+
+    def configure_memory_router(
+        self,
+        *,
+        mode: str,
+        embedding_provider: str = "gemini",
+        embedding_model: str = "gemini-embedding-2",
+        embedding_dim: int = 768,
+        embedding_endpoint: str = "",
+        decision_model: str = "gemini-decision-1",
+        credential_env: str = "GEMINI_API_KEY",
+        expected_revision: int,
+    ) -> dict[str, Any]:
+        normalized = self.normalize_memory_router_config(
+            mode=mode,
+            embedding_provider=embedding_provider,
+            embedding_model=embedding_model,
+            embedding_dim=embedding_dim,
+            embedding_endpoint=embedding_endpoint,
+            decision_model=decision_model,
+            credential_env=credential_env,
+        )
+        cfg = self.load()
+        cfg["memory_router"] = normalized
         return self._commit_with_revision(cfg, expected_revision)
 
 

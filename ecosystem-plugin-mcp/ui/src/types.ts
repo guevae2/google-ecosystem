@@ -39,6 +39,57 @@ export interface HelperDraftState {
   dirty: boolean;
 }
 
+export type MemoryRouterMode = "off" | "embedding_only" | "decision_and_embedding";
+export type EmbeddingProvider = "gemini" | "openai_compatible";
+
+export interface MemoryRouterSummary {
+  mode: MemoryRouterMode;
+  embedding_provider: EmbeddingProvider;
+  embedding_model: string;
+  embedding_dim: number;
+  embedding_endpoint: string;
+  decision_model: string;
+  credential_env: string;
+  credential_present: boolean;
+  indexed_docs: number;
+  embedded_docs: number;
+  indexed_at: string | null;
+}
+
+export interface MemoryRouterDraftState {
+  mode: MemoryRouterMode;
+  embedding_provider: EmbeddingProvider;
+  embedding_model: string;
+  embedding_dim: number;
+  embedding_endpoint: string;
+  decision_model: string;
+  credential_env: string;
+  dirty: boolean;
+}
+
+export interface MemoryHit {
+  project_slug: string;
+  kind: string;
+  title: string;
+  filename: string;
+  path: string;
+  score: number;
+  snippet: string;
+}
+
+export interface DecisionOutcome {
+  used_decision_model: boolean;
+  suggested_slug: string;
+  project_confidence: number;
+  is_duplicate: boolean;
+  duplicate_prob: number;
+  needs_research: boolean;
+  research_prob: number;
+  risk_score: number;
+  recommended_route: string;
+  decision_error?: string;
+}
+
 export interface ProjectInfo {
   slug: string;
   project: string;
@@ -135,6 +186,7 @@ export interface DashboardState {
     total_events: number;
   };
   small_helper: HelperSummary;
+  memory_router?: MemoryRouterSummary;
   deep_research: {
     enabled: boolean;
     daily_count: number;
@@ -166,5 +218,9 @@ export interface DetourPromptResult {
   handoff_mode: string;
   hub_repo: string;
   notebook_id: string | null;
+  notebook_search_prompt?: string;
   prompt: string;
+  memory_hits?: MemoryHit[];
+  used_embeddings?: boolean;
+  decision?: DecisionOutcome;
 }

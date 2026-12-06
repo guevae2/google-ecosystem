@@ -13,6 +13,10 @@ from fastmcp.tools import ToolResult
 from mcp.types import TextContent
 
 from .helper_bridge import draft_post_merge_snapshot, triage_rough_note
+from .memory_router import (
+    MemoryIndexStore,
+    build_smart_track_b_prompts,
+)
 from .poller import (
     _project_handoff_dir,
     generate_detour_prompt,
@@ -72,6 +76,26 @@ def _summarize_helper(cfg: dict[str, Any]) -> dict[str, Any]:
         "credential_present": cred_present,
         "max_output_tokens": int(helper.get("max_output_tokens") or 512),
         "timeout_seconds": int(helper.get("timeout_seconds") or 20),
+    }
+
+
+def _summarize_memory_router(cfg: dict[str, Any], state_dir: Path) -> dict[str, Any]:
+    mr = cfg.get("memory_router") if isinstance(cfg.get("memory_router"), dict) else {}
+    cred_env = str(mr.get("credential_env") or "GEMINI_API_KEY")
+    cred_present = bool(cred_env and os.environ.get(cred_env, "").strip())
+    idx_stats = MemoryIndexStore(state_dir).stats()
+    return {
+        "mode": str(mr.get("mode") or "off"),
+        "embedding_provider": str(mr.get("embedding_provider") or "gemini"),
+        "embedding_model": str(mr.get("embedding_model") or "gemini-embedding-2"),
+        "embedding_dim": int(mr.get("embedding_dim") or 768),
+        "embedding_endpoint": str(mr.get("embedding_endpoint") or ""),
+        "decision_model": str(mr.get("decision_model") or "gemini-decision-1"),
+        "credential_env": cred_env,
+        "credential_present": cred_present,
+        "indexed_docs": int(idx_stats.get("indexed_docs") or 0),
+        "embedded_docs": int(idx_stats.get("embedded_docs") or 0),
+        "indexed_at": idx_stats.get("indexed_at"),
     }
 
 
@@ -189,7 +213,7 @@ def _build_state_snapshot(
 
     snapshot: dict[str, Any] = {
         "generated_at": utc_iso_now(),
-        "milestone": "v2.0.0",
+        "milestone": "v2.1.0",
         "state_dir": str(state_dir),
         "registry_path": reg_file,
         "state_revision": int(cfg["state_revision"]),
@@ -206,6 +230,7 @@ def _build_state_snapshot(
             "total_events": poll_tail["total_events"],
         },
         "small_helper": _summarize_helper(cfg),
+        "memory_router": _summarize_memory_router(cfg, state_dir),
         "deep_research": {
             "enabled": research_key_ready,
             "daily_count": research_store.count_today(),
@@ -242,6 +267,8 @@ def create_server(
     pr_viewer: Any = None,
     hub_backend_factory: Any = None,
     helper_http_client: Any = None,
+    embedding_client_factory: Any = None,
+    decision_client_factory: Any = None,
 ) -> FastMCP:
     """Create the 8-tool (`1` model-visible + `7` APP_ONLY) FastMCP plugin server."""
     resolved_state = resolve_state_dir(state_dir)
@@ -443,6 +470,28 @@ def create_server(
                 raise StateValidationError("Rough note text must not be empty.")
             summary = f"Triage rough note ({len(note_text)} chars) using small helper ({cfg['small_helper']['mode']})."
             normalized = {"text": note_text[:4000]}
+        elif action == "configure_memory_router":
+            normalized = PluginConfigStore.normalize_memory_router_config(
+                mode=str(body.get("mode") or "off").strip(),
+                embedding_provider=str(body.get("embedding_provider") or "gemini").strip(),
+                embedding_model=str(body.get("embedding_model") or "gemini-embedding-2").strip(),
+                embedding_dim=body.get("embedding_dim", 768),
+                embedding_endpoint=str(body.get("embedding_endpoint") or "").strip(),
+                decision_model=str(body.get("decision_model") or "gemini-decision-1").strip(),
+                credential_env=str(body.get("credential_env") or "GEMINI_API_KEY").strip(),
+            )
+            summary = (
+                f"Update Memory & Decision Router (mode={normalized['mode']}, "
+                f"embed={normalized['embedding_model']}@{normalized['embedding_dim']}d, "
+                f"decision={normalized['decision_model']})."
+            )
+        elif action == "reindex_memory":
+            mr_cfg = cfg["memory_router"]
+            summary = (
+                f"Reindex cross-project Markdown memory across {len(canonical)} project(s) "
+                f"(mode={mr_cfg['mode']}, model={mr_cfg['embedding_model']})."
+            )
+            normalized = {}
         else:
             raise StateValidationError(f"Unsupported mutation action '{action}'.")
 
@@ -603,6 +652,27 @@ def create_server(
                 http_client=helper_http_client,
             )
             result["triage"] = triaged
+        elif action == "configure_memory_router":
+            updated = cfg_store.configure_memory_router(
+                mode=payload["mode"],
+                embedding_provider=payload["embedding_provider"],
+                embedding_model=payload["embedding_model"],
+                embedding_dim=payload["embedding_dim"],
+                embedding_endpoint=payload["embedding_endpoint"],
+                decision_model=payload["decision_model"],
+                credential_env=payload["credential_env"],
+                expected_revision=int(current_cfg["state_revision"]),
+            )
+            result["state_revision"] = updated["state_revision"]
+            result["memory_router"] = _summarize_memory_router(updated, resolved_state)
+        elif action == "reindex_memory":
+            emb_client = embedding_client_factory() if embedding_client_factory else None
+            reindex_res = MemoryIndexStore(resolved_state).reindex(
+                canonical,
+                current_cfg["memory_router"],
+                embedding_client=emb_client,
+            )
+            result["reindex"] = reindex_res
 
         append_audit_jsonl(
             resolved_state,
@@ -616,13 +686,24 @@ def create_server(
 
     @mcp.tool(
         name="app_generate_detour_prompt",
-        title="Generate Web-Planner Prompt",
-        description="Deterministically build a Track B web-planner prompt for clipboard copy.",
+        title="Generate Smart Track B Prompts",
+        description="Build both Track B prompts (Notebook Search <= 900 chars + Web App Plan) with cross-project memory and optional gemini-decision-1 routing.",
         meta=APP_ONLY_META,
     )
-    def app_generate_detour_prompt(project_slug: str, goal: str) -> dict[str, Any]:
+    def app_generate_detour_prompt(project_slug: str = "", goal: str = "") -> dict[str, Any]:
         _, _, canonical = load_canonical_projects(registry_path)
-        return generate_detour_prompt(canonical, project_slug=project_slug, goal=goal)
+        cfg = PluginConfigStore(resolved_state).load()
+        emb_client = embedding_client_factory() if embedding_client_factory else None
+        dec_client = decision_client_factory() if decision_client_factory else None
+        return build_smart_track_b_prompts(
+            state_dir=resolved_state,
+            canonical_projects=canonical,
+            memory_cfg=cfg["memory_router"],
+            project_slug=project_slug,
+            goal=goal,
+            embedding_client=emb_client,
+            decision_client=dec_client,
+        )
 
     @mcp.tool(
         name="app_save_ui_prefs",
