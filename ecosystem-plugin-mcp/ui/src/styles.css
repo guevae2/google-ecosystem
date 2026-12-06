@@ -26,13 +26,13 @@
   --ge-border: var(--color-border-primary, #d8dee6);
   --ge-border-strong: #b8c2cf;
 
-  /* Guaranteed >= 4.6:1 contrast on solid buttons (never bound to pastel info tints) */
-  --ge-accent: #2563eb;
-  --ge-accent-hover: #1d4ed8;
-  --ge-accent-soft: rgba(37, 99, 235, 0.10);
-  --ge-accent-border: rgba(37, 99, 235, 0.32);
-  --ge-accent-text: #1d4ed8;
-  --ge-focus-ring: rgba(37, 99, 235, 0.35);
+  /* Calm muted blue accent (WCAG AA >= 6.5:1 on solid buttons) */
+  --ge-accent: #3b5f8f;
+  --ge-accent-hover: #2f4f78;
+  --ge-accent-soft: rgba(59, 95, 143, 0.11);
+  --ge-accent-border: rgba(59, 95, 143, 0.30);
+  --ge-accent-text: #345682;
+  --ge-focus-ring: rgba(59, 95, 143, 0.32);
 
   --ge-ok: #15803d;
   --ge-ok-soft: rgba(21, 128, 61, 0.11);
@@ -75,12 +75,12 @@ body[data-theme="dark"] {
   --ge-border: var(--color-border-primary, #2b3140);
   --ge-border-strong: #3d465a;
 
-  --ge-accent: #2563eb;
-  --ge-accent-hover: #1d4ed8;
-  --ge-accent-soft: rgba(59, 130, 246, 0.16);
-  --ge-accent-border: rgba(96, 165, 250, 0.38);
-  --ge-accent-text: #93c5fd;
-  --ge-focus-ring: rgba(96, 165, 250, 0.45);
+  --ge-accent: #3b5f8f;
+  --ge-accent-hover: #4a71a6;
+  --ge-accent-soft: rgba(104, 147, 204, 0.15);
+  --ge-accent-border: rgba(122, 162, 214, 0.34);
+  --ge-accent-text: #9dbbe0;
+  --ge-focus-ring: rgba(122, 162, 214, 0.38);
 
   --ge-ok: #4ade80;
   --ge-ok-soft: rgba(74, 222, 128, 0.13);
@@ -118,12 +118,12 @@ body[data-theme="dark"] {
     --ge-border: var(--color-border-primary, #2b3140);
     --ge-border-strong: #3d465a;
 
-    --ge-accent: #3b82f6;
-    --ge-accent-hover: #2563eb;
-    --ge-accent-soft: rgba(59, 130, 246, 0.16);
-    --ge-accent-border: rgba(96, 165, 250, 0.38);
-    --ge-accent-text: #93c5fd;
-    --ge-focus-ring: rgba(96, 165, 250, 0.45);
+    --ge-accent: #3b5f8f;
+    --ge-accent-hover: #4a71a6;
+    --ge-accent-soft: rgba(104, 147, 204, 0.15);
+    --ge-accent-border: rgba(122, 162, 214, 0.34);
+    --ge-accent-text: #9dbbe0;
+    --ge-focus-ring: rgba(122, 162, 214, 0.38);
 
     --ge-ok: #4ade80;
     --ge-ok-soft: rgba(74, 222, 128, 0.13);
