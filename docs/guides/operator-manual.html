@@ -811,8 +811,8 @@
       <div class="flex-row" style="align-items: flex-start;">
         <div style="flex: 1 1 520px;">
           <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
-            <span class="pill soft-green">1-Paste Antigravity Setup</span>
-            <span class="pill">Install Once, Use on Every Project</span>
+            <span class="pill soft-green">v2.0.0 · Native Antigravity Plugin</span>
+            <span class="pill">1-Paste Setup + Side-Pane Dashboard</span>
             <span class="pill">$0 GitHub / HF / Drive or Cloud Run</span>
           </div>
           <h1 style="margin: 0 0 10px; font-size: 28px; line-height: 1.25; letter-spacing: -0.02em;">
@@ -905,7 +905,7 @@
               <span>How Antigravity helps</span>
             </div>
             <ul class="trust-list">
-              <li>Checks whether <code>google-ecosystem</code> skills and environments are installed locally (and runs <code>scripts/install.py</code> once if needed).</li>
+              <li>Checks whether <code>google-ecosystem</code> skills and the native plugin are installed locally (and runs <code>scripts/install.py --plugin</code> once if needed).</li>
               <li>Scans your Obsidian vault (or sets up <code>--no-obsidian</code> plain <code>&lt;repo&gt;/.handoff/</code>), creates <code>.ecosystem.json</code>, and wires optional <code>hub-watcher</code> auto-pull.</li>
               <li>Runs <code>ecosystem-check</code> (or <code>--plain-folder</code>) at the end to confirm links and safety rules pass.</li>
             </ul>
@@ -959,18 +959,18 @@
             <summary>Inspect full instructions before copying (100% transparent)</summary>
             <div class="code-wrap">
               <button class="copy-btn" type="button" aria-label="Copy inspected Track A prompt">Copy</button>
-              <pre id="prompt-track-new">Set up this brand-new repository with Google AI Ecosystem v1.2.1 step by step, asking me before making changes or deploying cloud resources:
+              <pre id="prompt-track-new">Set up this brand-new repository with Google AI Ecosystem v2.0.0 step by step, asking me before making changes or deploying cloud resources:
 
-1. Check if `~/.gemini/config/skills/ecosystem-loop` exists and find my local `google-ecosystem` clone. If missing, ask me for the clone folder (or ask before cloning `https://github.com/guevae2/google-ecosystem.git`) and guide me to run `python3 &lt;ecosystem-repo&gt;/scripts/install.py`.
+1. Check if `~/.gemini/config/skills/ecosystem-loop` and `~/.gemini/config/plugins/google-ecosystem` exist and find my local `google-ecosystem` clone. If missing, ask me for the clone folder (or ask before cloning `https://github.com/guevae2/google-ecosystem.git`) and guide me to run `python3 &lt;ecosystem-repo&gt;/scripts/install.py --plugin`.
 2. Ask me to confirm:
    - Project Name (human title) and unique 2-5 uppercase letter `&lt;TAG&gt;` (optional with `--no-obsidian` — auto-derived if omitted)
    - Local Obsidian Vault root path OR `--no-obsidian` (uses plain `&lt;repo&gt;/.handoff/`, or read Hub directly with `handoff-sync read-inbox`)
    - Handoff bridge choice: `1A-github` (private Hub `&lt;you&gt;/agy-handoff-hub`), `1A-hf`, `1A-cloudrun`, or `1B` ($0 Drive `AGY-Handoff`) + optional Hub repo / Gemini Notebook URL or ID
-   - Optional $0 Auto-Handoff (`Mode 1` quiet 5-min pull or `Mode 2` read-only review wake via `hub-watcher`) and read-only Hub push CI (`docs/templates/hub-inbox-lint.yml`)
+   - Optional $0 Auto-Handoff (`Mode 1` quiet pull or `Mode 2` read-only review wake via `hub-watcher`), opt-in `Mode 3` branch Draft PRs, and read-only Hub push CI (`docs/templates/hub-inbox-lint.yml`)
 3. After my confirmation, run:
    - Obsidian: `uv --directory &lt;ecosystem-repo&gt;/ecosystem-init run --frozen --python 3.12 ecosystem-init --repo "&lt;OPEN_WORKSPACE&gt;" --project "&lt;PROJECT&gt;" --tag "&lt;TAG&gt;" --vault "&lt;VAULT&gt;" --handoff-mode &lt;MODE&gt; [--hub-repo "&lt;OWNER/REPO&gt;"]`
    - No Obsidian: `uv --directory &lt;ecosystem-repo&gt;/ecosystem-init run --frozen --python 3.12 ecosystem-init --no-obsidian --project "&lt;PROJECT&gt;" [--tag "&lt;TAG&gt;"] --repo "&lt;OPEN_WORKSPACE&gt;" --handoff-mode &lt;MODE&gt; [--hub-repo "&lt;OWNER/REPO&gt;"]`
-4. Run `ecosystem-check` (or `ecosystem-check --plain-folder` for `--no-obsidian`) to confirm `OK`. If I want Auto-Handoff, run `handoff-sync render-schedule --target antigravity-sidecar --wake &lt;none|review&gt; --install` (writing only `sidecar.json` with read-only `read_file` grants), point me to `sidecar://dashboard` to enable **Ecosystem Hub Auto-Handoff**, and remind me of the 2 clicks in Chrome for `web-skills/ecosystem-planner/SKILL.md`.
+4. Run `ecosystem-check` (or `ecosystem-check --plain-folder` for `--no-obsidian`) to confirm `OK`. Open the side-pane dashboard (`open_ecosystem_dashboard`), optionally run `handoff-sync render-schedule --target antigravity-sidecar --wake &lt;none|review&gt; --install` (writing only `sidecar.json` with read-only `read_file` grants) + point me to `sidecar://dashboard`, and remind me of the 2 clicks in Chrome for `web-skills/ecosystem-planner/SKILL.md`.
 5. Guardrails: never edit `config.json` to enable sidecars; show `--dry-run` before Cloud Run (`scripts/deploy-hub.sh`); never delete notes; never write secrets or banned AI model words into prose.</pre>
             </div>
           </details>
@@ -1013,7 +1013,7 @@
             <div class="code-wrap">
               <button class="copy-btn" type="button" aria-label="Copy Track A install command">Copy</button>
               <pre>git clone https://github.com/guevae2/google-ecosystem.git ~/tools/google-ecosystem
-python3 ~/tools/google-ecosystem/scripts/install.py</pre>
+python3 ~/tools/google-ecosystem/scripts/install.py --plugin</pre>
             </div>
             <div class="code-wrap">
               <button class="copy-btn" type="button" aria-label="Copy Track A ecosystem-init command">Copy</button>
@@ -1069,7 +1069,7 @@ OAUTH_CLIENT_SECRET_FILE=~/secret.txt \
               <span>How Antigravity helps</span>
             </div>
             <ul class="trust-list">
-              <li>Checks installed skills (or helps run <code>scripts/install.py</code> once) and reads <code>projects.json</code> cleanly.</li>
+              <li>Checks installed skills &amp; native plugin (or helps run <code>scripts/install.py --plugin</code> once) and reads <code>projects.json</code> cleanly.</li>
               <li>Registers your live repo + existing Obsidian folder (or <code>--no-obsidian</code> plain <code>.handoff/</code>) via <code>ecosystem-init --register-only</code>.</li>
               <li>Drafts a concise 1-page Snapshot (<code>&lt;= 16 KiB</code>) for your review and refreshes <code>hub-watcher</code> read-only grants if used.</li>
             </ul>
@@ -1123,9 +1123,9 @@ OAUTH_CLIENT_SECRET_FILE=~/secret.txt \
             <summary>Inspect full instructions before copying (100% transparent)</summary>
             <div class="code-wrap">
               <button class="copy-btn" type="button" aria-label="Copy inspected Track B prompt">Copy</button>
-              <pre id="prompt-track-existing">Connect this active repository to Google AI Ecosystem v1.2.1 in strict ZERO-TOUCH mode (do NOT create `.ecosystem.json` or modify any code file or existing Master/Diary/Start here Obsidian note):
+              <pre id="prompt-track-existing">Connect this active repository to Google AI Ecosystem v2.0.0 in strict ZERO-TOUCH mode (do NOT create `.ecosystem.json` or modify any code file or existing Master/Diary/Start here Obsidian note):
 
-1. Check if `~/.gemini/config/skills/ecosystem-loop` is installed and locate my local `google-ecosystem` clone; if missing, ask before cloning `https://github.com/guevae2/google-ecosystem.git` and help me run `python3 &lt;ecosystem-repo&gt;/scripts/install.py`.
+1. Check if `~/.gemini/config/skills/ecosystem-loop` and `~/.gemini/config/plugins/google-ecosystem` are installed and locate my local `google-ecosystem` clone; if missing, ask before cloning `https://github.com/guevae2/google-ecosystem.git` and help me run `python3 &lt;ecosystem-repo&gt;/scripts/install.py --plugin`.
 2. Read `~/.config/google-ecosystem/projects.json` first (prefer any canonical entry without `alias_of`). If this repo is not registered yet, ask me to confirm:
    - Canonical Project Name and optional short `--alias` names
    - Unique 2-5 uppercase letter `&lt;TAG&gt;` (auto-derived if omitted under `--no-obsidian`)
@@ -1272,28 +1272,28 @@ Read ~/.config/google-ecosystem/projects.json for my active repo (pick the canon
       <div id="auto-handoff-v1-2" class="surface-card" style="margin-top: 18px;">
         <div class="flex-row" style="margin-bottom: 12px;">
           <div>
-            <h3 style="margin: 0 0 4px; font-size: 18px;">v1.2.1 Auto-Handoff &amp; Plain-Folder Mode (Optional, $0)</h3>
+            <h3 style="margin: 0 0 4px; font-size: 18px;">v2.0.0 Native Plugin, Auto-Handoff &amp; Mode 3 Draft PRs ($0 Idle)</h3>
             <p class="muted" style="margin: 0; font-size: 13px;">
-              Cross-platform (Linux, macOS, Windows) background sync that spends <strong>0 AI tokens</strong> on idle ticks (<code>ETag 304</code>) and leaves bot-addressed inbox tasks untouched.
+              Single-unit Antigravity plugin (<code>scripts/install.py --plugin</code>) with an interactive side-pane dashboard, <code>0</code>-token <code>ETag 304</code> polling, Track A/B research, opt-in branch Draft PRs, and bot-safe inbox routing.
             </p>
           </div>
-          <span class="pill soft-green">Opt-in · Obsidian Optional</span>
+          <span class="pill soft-green">v2.0.0 · Obsidian Optional</span>
         </div>
 
         <div class="grid-2">
           <div class="inset-box">
-            <strong style="font-size: 14px;">Mode 1 vs. Mode 2 Auto-Pull (<code>hub-watcher</code>)</strong>
+            <strong style="font-size: 14px;">Side-Pane Dashboard &amp; Modes 1–3 (<code>open_ecosystem_dashboard</code>)</strong>
             <p class="muted" style="margin: 6px 0 0; font-size: 13px;">
-              <strong>Mode 1 (Quiet Pull):</strong> <code>scripts/install.py --auto-handoff mode1</code> pulls <code>approved</code> plans every 5 min (via Antigravity sidecar, <code>systemd</code>, <code>launchd</code>, or Windows Task Scheduler).<br/>
-              <strong>Mode 2 (+ Read-Only Review Wake):</strong> <code>handoff-sync render-schedule --target antigravity-sidecar --wake review --install</code> uses <code>--frozen</code> + strict read-only <code>read_file(...)</code> grants (<code>0</code> write/shell grants), reads the plan + repo <code>AGENTS.md</code> via <code>read_file</code> only, and opens 1 review chat per repo (enable <strong>Ecosystem Hub Auto-Handoff</strong> in <code>sidecar://dashboard</code>).
+              <strong>Modes 1–2 (Default):</strong> Configurable <code>1m/5m/15m/manual</code> <code>ETag 304</code> polling + 1-click <strong>Sync Now</strong>; <code>Mode 2</code> uses strict read-only <code>read_file(...)</code> grants and wakes 1 review chat per repo (<code>sidecar://dashboard</code>).<br/>
+              <strong>Mode 3 (Opt-In Draft PRs) &amp; Track A Research:</strong> Per-project toggle builds in an isolated <code>git worktree</code> (<code>eco/*</code>) -> 4-check gate (Ref, Forbidden Paths/Symlinks, Secrets, Tests) -> <strong>Draft PR only</strong> (<code>0</code> pushes to <code>main</code>), plus hands-free Track A Deep Research API + ADC Notebook staging.
             </p>
           </div>
 
           <div class="inset-box">
-            <strong style="font-size: 14px;">No Obsidian? Plain <code>.handoff/</code> + Hub Linter CI</strong>
+            <strong style="font-size: 14px;">Plain <code>.handoff/</code>, Opt-In Small Helper &amp; Hub CI</strong>
             <p class="muted" style="margin: 6px 0 0; font-size: 13px;">
-              Pass <code>--no-obsidian</code> to <code>ecosystem-init</code> (auto-derives tag, stores plans in <code>&lt;repo&gt;/.handoff/</code>, checks with <code>ecosystem-check --plain-folder</code>), or read Hub directly via <code>handoff-sync list-inbox</code> / <code>read-inbox</code>.<br/>
-              Copy <code>docs/templates/hub-inbox-lint.yml</code> to your private Hub for ~10s read-only <code>on: push</code> checks (<code>permissions: contents: read</code>, <code>persist-credentials: false</code>, <code>uv run --project</code>).
+              Pass <code>--no-obsidian</code> to <code>ecosystem-init</code> (stores plans in <code>&lt;repo&gt;/.handoff/</code>, checks via <code>ecosystem-check --plain-folder</code>), or read Hub directly with <code>handoff-sync list-inbox</code> / <code>read-inbox</code>.<br/>
+              <strong>Small Helper (<code>Off</code> = <code>0</code> tokens):</strong> Optionally connect OpenRouter, Ollama, <code>llama.cpp</code>, LAN, or fast cloud via env-var names only (<code>0</code> stored secrets) for rough-note triage &amp; post-merge snapshots. Copy <code>docs/templates/hub-inbox-lint.yml</code> for read-only Hub push CI.
             </p>
           </div>
         </div>
@@ -2010,6 +2010,19 @@ Include Goal, Constraints / Risks, Ordered Steps, and Verification Gate, keep `s
           <div class="faq-body">
             <p>Google Cloud Run&rsquo;s Front End (GFE) reserves <code>/healthz</code> at the load-balancer edge and returns <code>404</code> before requests reach the Python server.</p>
             <p><strong>Fix:</strong> Always probe <code>GET &lt;BASE_URL&gt;/health</code> for liveness checks; unauthenticated requests to <code>/mcp</code> should return <code>401</code> (fail-closed OAuth).</p>
+          </div>
+        </details>
+
+        <details id="faq-v2-plugin-mode3" class="faq-item" data-category="security" data-keywords="v2.0 plugin dashboard mcp app mode 3 worktree draft pr track a deep research small helper openrouter ollama">
+          <summary>
+            <div class="faq-q-wrap">
+              <span class="pill soft-green">Safety &amp; Linter</span>
+              <span>How do the v2.0.0 side-pane dashboard, Mode 3 Draft PRs, and Small Helper stay safe and $0-idle?</span>
+            </div>
+          </summary>
+          <div class="faq-body">
+            <p>Install once via <code>python3 scripts/install.py --plugin</code> and call <code>open_ecosystem_dashboard</code>. Only 1 tool is exposed to the model (<code>7</code> mutations are <code>APP_ONLY</code> with single-use CAS approvals), idle polling uses <code>ETag 304</code> (<code>0</code> tokens), and the Small Helper defaults to <code>Off</code> (storing only env-var names, never keys).</p>
+            <p>Opt-in <strong>Mode 3</strong> runs inside an isolated <code>git worktree</code> on <code>eco/*</code> with <code>PreToolUse</code> hooks + a 4-check pre-push gate (Ref, Forbidden Paths/Symlinks, Secrets, Test Oracle) and opens a <strong>Draft PR only</strong>—<code>0</code> commits/pushes to <code>main</code>, <code>0</code> auto-merge, and <code>snapshot.md</code> updates only after PR merge.</p>
           </div>
         </details>
 
