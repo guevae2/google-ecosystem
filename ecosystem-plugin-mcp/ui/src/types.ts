@@ -50,6 +50,35 @@ export interface HelperSummary {
   timeout_seconds: number;
 }
 
+export interface ResearchJob {
+  job_id: string;
+  interaction_id: string;
+  project_slug: string;
+  project: string;
+  goal: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  poll_count: number;
+  next_poll_seconds: number;
+  error: string | null;
+}
+
+export interface BuildJob {
+  job_id: string;
+  project_slug: string;
+  branch: string;
+  runner_profile: string;
+  status: string;
+  pr_number: number | null;
+  pr_url: string | null;
+  merge_commit: string | null;
+  quarantine_patch: string | null;
+  created_at: string;
+  updated_at: string;
+  error: string | null;
+}
+
 export interface DashboardState {
   generated_at: string;
   milestone: string;
@@ -71,14 +100,17 @@ export interface DashboardState {
   small_helper: HelperSummary;
   deep_research: {
     enabled: boolean;
+    daily_count: number;
     milestone_note: string;
     credential_env: string;
     daily_job_cap: number;
   };
+  research_jobs: ResearchJob[];
   mode3_status: {
     worktree_runner_ready: boolean;
     milestone_note: string;
   };
+  builds: BuildJob[];
   jobs: Array<{ job_id: string; status: string; project_slug: string }>;
 }
 

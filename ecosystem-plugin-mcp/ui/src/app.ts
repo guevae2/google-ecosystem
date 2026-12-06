@@ -16,7 +16,7 @@ import type {
 } from "./types";
 
 const rootEl = document.getElementById("app-root")!;
-const app = new App({ name: "Google Ecosystem", version: "2.0.0-alpha.1" });
+const app = new App({ name: "Google Ecosystem", version: "2.0.0" });
 const rpc = new PluginRpc(app);
 
 interface AppViewState {
@@ -29,6 +29,8 @@ interface AppViewState {
   pendingApproval: MutationPreview | null;
   detourGoal: string;
   detourOutput: string;
+  roughNoteInput: string;
+  triageOutput: string;
   jobLogId: string;
   jobLogOffset: number;
   jobLogText: string;
@@ -44,6 +46,8 @@ const view: AppViewState = {
   pendingApproval: null,
   detourGoal: "",
   detourOutput: "",
+  roughNoteInput: "",
+  triageOutput: "",
   jobLogId: "",
   jobLogOffset: 0,
   jobLogText: "",
@@ -113,12 +117,18 @@ async function confirmPending(): Promise<void> {
   view.error = "";
   render();
   try {
-    await rpc.confirmMutation(
+    const res = await rpc.confirmMutation(
       pending.approval_id,
       pending.state_revision,
       pending.projects_json_sha256,
     );
     view.pendingApproval = null;
+    if (pending.action === "triage_rough_note" && res.triage && typeof res.triage === "object") {
+      const t = res.triage as Record<string, unknown>;
+      view.triageOutput =
+        `Project: ${String(t.suggested_slug || "(unmatched)")} • ` +
+        `Model used: ${String(Boolean(t.used_model))}\n${String(t.summary || "")}`;
+    }
     view.notice = `Applied: ${pending.summary}`;
     view.busy = false;
     await refreshState(true);
@@ -142,7 +152,7 @@ function stopLogPolling(): void {
 function updateLogPolling(): void {
   stopLogPolling();
   const hasRunningJob = Boolean(
-    view.data?.jobs?.some((j) => j.status === "running" || j.status === "queued"),
+    view.data?.jobs?.some((j) => j.status === "running" || j.status === "queued" || j.status === "in_progress"),
   );
   if (!hasRunningJob || view.activeTab !== "builds" || document.hidden || !view.jobLogId) {
     return;
@@ -207,6 +217,19 @@ async function runSyncNow(): Promise<void> {
   }
 }
 
+async function openJobLog(jobId: string): Promise<void> {
+  view.jobLogId = jobId;
+  view.jobLogOffset = 0;
+  try {
+    const res = await rpc.tailJobLog(jobId, 0);
+    view.jobLogOffset = res.next_offset;
+    view.jobLogText = res.exists ? res.chunk || "(empty log)" : `No log found for '${jobId}'.`;
+    await switchTab("builds");
+  } catch (err) {
+    setStatus("", err instanceof Error ? err.message : String(err));
+  }
+}
+
 function renderProjectsTab(data: DashboardState): HTMLElement {
   const list = el("div", { className: "card-list" });
   if (!data.projects.length) {
@@ -236,7 +259,7 @@ function renderProjectCard(p: ProjectInfo): HTMLElement {
     attrs: { "aria-label": `Execution mode for ${p.slug}` },
     children: [
       el("option", { text: "Review first (Mode 2)", attrs: { value: "review" } }),
-      el("option", { text: "Auto-build branch (M3)", attrs: { value: "auto_branch" } }),
+      el("option", { text: "Auto-build branch (Mode 3)", attrs: { value: "auto_branch" } }),
     ],
   }) as HTMLSelectElement;
   modeSelect.value = p.execution_mode;
@@ -271,7 +294,7 @@ function renderProjectCard(p: ProjectInfo): HTMLElement {
       modeSelect,
       el("button", {
         className: "btn",
-        text: "Track B Prompt",
+        text: "Research",
         onClick: () => {
           view.selectedProject = p.slug;
           void switchTab("research");
@@ -351,6 +374,44 @@ function renderInboxTab(data: DashboardState): HTMLElement {
     }
   }
 
+  // Rough-note triage box (0 tokens when helper=off; uses configured helper when enabled)
+  const roughInput = el("textarea", {
+    attrs: { placeholder: "Drop a rough unstructured note to classify its target project..." },
+  }) as HTMLTextAreaElement;
+  roughInput.value = view.roughNoteInput;
+  roughInput.addEventListener("input", () => {
+    view.roughNoteInput = roughInput.value;
+  });
+  wrap.appendChild(
+    el("div", {
+      className: "card",
+      children: [
+        el("div", {
+          className: "card-head",
+          children: [
+            el("div", { className: "card-title", text: "Rough Note Triage" }),
+            badge(data.small_helper.mode === "off" ? "Deterministic (0 tok)" : data.small_helper.provider, "neutral"),
+          ],
+        }),
+        roughInput,
+        el("div", {
+          className: "row",
+          children: [
+            el("button", {
+              className: "btn",
+              text: "Triage Note",
+              onClick: () => {
+                if (!roughInput.value.trim()) return;
+                void requestPreview("triage_rough_note", { text: roughInput.value.trim() });
+              },
+            }),
+          ],
+        }),
+        view.triageOutput ? el("pre", { className: "pre-box", text: view.triageOutput }) : null,
+      ],
+    }),
+  );
+
   if (!data.inbox_notes.length) {
     wrap.appendChild(
       el("div", {
@@ -385,7 +446,7 @@ function renderInboxTab(data: DashboardState): HTMLElement {
         }),
         canSendMessage
           ? el("button", {
-              className: "btn btn-primary",
+              className: "btn",
               text: "Open in New Chat",
               onClick: async () => {
                 const ok = await rpc.openPlanInNewChat(n.project_slug, n.filename, n.path);
@@ -394,6 +455,19 @@ function renderInboxTab(data: DashboardState): HTMLElement {
                     ? `Opened read-only review chat for ${n.filename}.`
                     : "Host declined new chat request.",
                 );
+              },
+            })
+          : null,
+        n.status === "approved"
+          ? el("button", {
+              className: "btn btn-primary",
+              text: "Approve & Build (Draft PR)",
+              onClick: () => {
+                void requestPreview("approve_and_build", {
+                  project_slug: n.project_slug,
+                  plan_path: n.path,
+                  push_and_pr: true,
+                });
               },
             })
           : null,
@@ -448,7 +522,7 @@ function renderResearchTab(data: DashboardState): HTMLElement {
   });
 
   const goalInput = el("textarea", {
-    attrs: { placeholder: "Describe the feature, bug, or audit goal for your planning session..." },
+    attrs: { placeholder: "Describe the feature, bug, or architecture goal..." },
   }) as HTMLTextAreaElement;
   goalInput.value = view.detourGoal;
   goalInput.addEventListener("input", () => {
@@ -461,10 +535,14 @@ function renderResearchTab(data: DashboardState): HTMLElement {
       el("div", {
         className: "card-head",
         children: [
-          el("div", { className: "card-title", text: "Track B: 1-Click Web-Planner Detour Prompt" }),
-          badge("0 Tokens", "success"),
+          el("div", { className: "card-title", text: "Research & Plan Intake (Track A & Track B)" }),
+          badge(
+            `Track A: ${data.deep_research.daily_count}/${data.deep_research.daily_job_cap} today`,
+            data.deep_research.enabled ? "success" : "neutral",
+          ),
         ],
       }),
+      el("div", { className: "muted", text: data.deep_research.milestone_note }),
       el("div", { className: "field", children: [el("label", { text: "Project" }), projSelect] }),
       el("div", { className: "field", children: [el("label", { text: "Goal" }), goalInput] }),
       el("div", {
@@ -472,7 +550,7 @@ function renderResearchTab(data: DashboardState): HTMLElement {
         children: [
           el("button", {
             className: "btn btn-primary",
-            text: "Generate Prompt",
+            text: "Generate Track B Prompt (0 tok)",
             attrs: data.projects.length ? {} : { disabled: "true" },
             onClick: async () => {
               const targetSlug = projSelect.value;
@@ -484,6 +562,19 @@ function renderResearchTab(data: DashboardState): HTMLElement {
               } catch (err) {
                 setStatus("", err instanceof Error ? err.message : String(err));
               }
+            },
+          }),
+          el("button", {
+            className: "btn",
+            text: "Launch Track A Deep Research",
+            attrs: data.projects.length ? {} : { disabled: "true" },
+            onClick: () => {
+              const targetSlug = projSelect.value;
+              if (!targetSlug || !goalInput.value.trim()) return;
+              void requestPreview("start_deep_research", {
+                project_slug: targetSlug,
+                goal: goalInput.value.trim(),
+              });
             },
           }),
           view.detourOutput
@@ -505,23 +596,58 @@ function renderResearchTab(data: DashboardState): HTMLElement {
       view.detourOutput ? el("pre", { className: "pre-box", text: view.detourOutput }) : null,
     ],
   });
-
   wrap.appendChild(genCard);
-  wrap.appendChild(
-    el("div", {
-      className: "card",
-      children: [
+
+  if (data.research_jobs.length > 0) {
+    for (const rj of data.research_jobs) {
+      const active = rj.status === "queued" || rj.status === "in_progress";
+      wrap.appendChild(
         el("div", {
-          className: "card-head",
+          className: "card",
           children: [
-            el("div", { className: "card-title", text: "Track A: Automated Deep Research (M2)" }),
-            badge("Phase M2", "neutral"),
+            el("div", {
+              className: "card-head",
+              children: [
+                el("div", { className: "card-title", text: `${rj.job_id} (${rj.project_slug})` }),
+                badge(
+                  rj.status,
+                  rj.status === "completed" ? "success" : active ? "warn" : "danger",
+                ),
+              ],
+            }),
+            el("div", { className: "muted", text: rj.goal }),
+            rj.error ? el("div", { className: "muted", text: `Error: ${rj.error}` }) : null,
+            el("div", {
+              className: "row",
+              children: [
+                active
+                  ? el("button", {
+                      className: "btn btn-primary",
+                      text: "Poll Status",
+                      onClick: () => void requestPreview("poll_deep_research", { job_id: rj.job_id }),
+                    })
+                  : null,
+                active
+                  ? el("button", {
+                      className: "btn btn-danger",
+                      text: "Cancel",
+                      onClick: () => void requestPreview("cancel_deep_research", { job_id: rj.job_id }),
+                    })
+                  : null,
+                rj.status === "completed"
+                  ? el("button", {
+                      className: "btn",
+                      text: "View Report",
+                      onClick: () => void openJobLog(rj.job_id),
+                    })
+                  : null,
+              ],
+            }),
           ],
         }),
-        el("div", { className: "muted", text: data.deep_research.milestone_note }),
-      ],
-    }),
-  );
+      );
+    }
+  }
   return wrap;
 }
 
@@ -535,13 +661,61 @@ function renderBuildsTab(data: DashboardState): HTMLElement {
           className: "card-head",
           children: [
             el("div", { className: "card-title", text: "Mode 3 Isolated Worktree & Draft PRs" }),
-            badge("Phase M3", "neutral"),
+            badge("Ready", "success"),
           ],
         }),
         el("div", { className: "muted", text: data.mode3_status.milestone_note }),
+        el("div", {
+          className: "row",
+          children: [
+            el("button", {
+              className: "btn btn-primary",
+              text: "Refresh Merged PRs -> Snapshot",
+              onClick: () => void requestPreview("refresh_merged_snapshot", {}),
+            }),
+          ],
+        }),
       ],
     }),
   );
+
+  for (const b of data.builds) {
+    const tone =
+      b.status === "merged" || b.status === "draft_pr_open"
+        ? "success"
+        : b.status === "running"
+          ? "warn"
+          : "danger";
+    wrap.appendChild(
+      el("div", {
+        className: "card",
+        children: [
+          el("div", {
+            className: "card-head",
+            children: [
+              el("div", { className: "card-title", text: `${b.job_id} (${b.project_slug})` }),
+              badge(b.status, tone),
+            ],
+          }),
+          el("div", {
+            className: "muted",
+            text: `branch=${b.branch} • runner=${b.runner_profile}${b.pr_number ? ` • PR #${b.pr_number}` : ""}${b.merge_commit ? ` • merged ${b.merge_commit}` : ""}`,
+          }),
+          b.error ? el("div", { className: "muted", text: `Error: ${b.error}` }) : null,
+          el("div", {
+            className: "row",
+            children: [
+              el("button", {
+                className: "btn",
+                text: "Tail Log",
+                onClick: () => void openJobLog(b.job_id),
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+  }
 
   const jobInput = el("input", {
     attrs: { type: "text", placeholder: "job-id (optional log tail)" },
@@ -565,16 +739,7 @@ function renderBuildsTab(data: DashboardState): HTMLElement {
               text: "Tail Log",
               onClick: async () => {
                 if (!view.jobLogId) return;
-                try {
-                  const res = await rpc.tailJobLog(view.jobLogId, 0);
-                  view.jobLogOffset = res.next_offset;
-                  view.jobLogText = res.exists
-                    ? res.chunk || "(empty log)"
-                    : `No log found for '${view.jobLogId}'.`;
-                  render();
-                } catch (err) {
-                  setStatus("", err instanceof Error ? err.message : String(err));
-                }
+                await openJobLog(view.jobLogId);
               },
             }),
           ],
@@ -617,7 +782,7 @@ function renderSettingsTab(data: DashboardState): HTMLElement {
             badge(`rev ${data.state_revision}`, "neutral"),
           ],
         }),
-        el("div", { className: "field", children: [el("label", { text: "Hub Poll Interval" }), intervalSelect] }),
+        el("div", { className: "field", children: [el("label", { text: "Hub Poll Interval (auto-syncs installed hub-watcher sidecar)" }), intervalSelect] }),
         el("div", {
           className: "muted",
           text: `Shared state: ${data.state_dir} • Registry SHA256: ${data.projects_json_sha256.slice(0, 12)}`,
@@ -630,7 +795,7 @@ function renderSettingsTab(data: DashboardState): HTMLElement {
   const helperMode = el("select", {
     children: [
       el("option", { text: "Off (0 tokens)", attrs: { value: "off" } }),
-      el("option", { text: "Triage & Preview (M4)", attrs: { value: "triage_preview" } }),
+      el("option", { text: "Triage & Preview", attrs: { value: "triage_preview" } }),
     ],
   }) as HTMLSelectElement;
   helperMode.value = helper.mode;
@@ -666,7 +831,14 @@ function renderSettingsTab(data: DashboardState): HTMLElement {
           className: "card-head",
           children: [
             el("div", { className: "card-title", text: "Optional Pluggable Small Helper (Env-Var Auth Only)" }),
-            badge(helper.mode === "off" ? "Off (0 tokens)" : helper.provider, "neutral"),
+            badge(
+              helper.mode === "off"
+                ? "Off (0 tokens)"
+                : helper.credential_present
+                  ? `${helper.provider} (key set)`
+                  : `${helper.provider} (keyless/unset)`,
+              helper.mode === "off" ? "neutral" : helper.credential_present ? "success" : "warn",
+            ),
           ],
         }),
         el("div", { className: "field", children: [el("label", { text: "Helper Mode" }), helperMode] }),
@@ -743,8 +915,8 @@ function render(): void {
   const tabDefs: Array<{ id: TabId; label: string }> = [
     { id: "projects", label: `Projects (${data?.projects.length ?? 0})` },
     { id: "inbox", label: `Inbox (${data?.inbox_notes.length ?? 0})` },
-    { id: "research", label: "Research" },
-    { id: "builds", label: "Builds & PRs" },
+    { id: "research", label: `Research (${data?.research_jobs?.length ?? 0})` },
+    { id: "builds", label: `Builds & PRs (${data?.builds?.length ?? 0})` },
     { id: "settings", label: "Settings" },
   ];
 
@@ -782,7 +954,7 @@ function render(): void {
       el("div", {
         className: "banner",
         children: [
-          el("div", { className: "card-title", text: `Confirm change: ${p.summary}` }),
+          el("div", { className: "card-title", text: `Confirm action: ${p.summary}` }),
           el("div", {
             className: "muted",
             text: `CAS rev=${p.state_revision} • expires ${p.expires_at}`,

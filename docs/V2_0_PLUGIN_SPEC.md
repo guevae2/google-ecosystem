@@ -150,9 +150,9 @@ google-ecosystem/
 
 ---
 
-## 4. Phased Milestones & Verification Gate
+## 4. Phased Milestones & Verification Gate (`v2.0.0` Complete)
 
-- **Phase M1 (`v2.0-alpha1`, active):** Native plugin shell (`plugin/google-ecosystem/`), `ecosystem-plugin-mcp` core (`state.py`, `poller.py`, `hook_dispatcher.py`, 8-tool `mcp_server.py`), single-file TypeScript MCP App dashboard (`< 240 KiB`), `scripts/install.py --plugin`, CI updates, live MCP + hook smoke verification, and `/loop-audit`.
-- **Phase M2 (`v2.0-alpha2`):** Track A async Deep Research (`research_bridge.py`) verified against live `google-genai` Interactions API + ADC Notebook stager.
-- **Phase M3 (`v2.0-beta`):** Per-project Mode 3 (`worktree_runner.py`) with `flock`, `ProcessLease`, 4-check pre-push gate, `gh pr create --draft`, and `MERGED`-only `snapshot.md` refresh.
-- **Phase M4 (`v2.0.0`):** Opt-in pluggable small helper (`helper_bridge.py`, OpenRouter / Ollama / `llama.cpp` / fast cloud tier) + final documentation & release polish.
+- **Phase M1 (Done):** Native plugin shell (`plugin/google-ecosystem/`), `ecosystem-plugin-mcp` core (`state.py`, `poller.py`, `hook_dispatcher.py`, 8-tool `mcp_server.py`), single-file TypeScript MCP App dashboard (`<= 400 KiB`), `scripts/install.py --plugin`, CI updates.
+- **Phase M2 (Done):** Track A async Deep Research (`research_bridge.py`: `background=True`, `max_concurrent_jobs = 1`, `daily_job_cap`, adaptive `5s -> 15s -> 30s` polling, `<= 900 s` timeout with remote cancel, direct ADC Notebook dedup staging, and lint-clean Hub inbox commit).
+- **Phase M3 (Done):** Additive `registry.py` Mode 3 fields + `worktree_runner.py` (`RepoGitLock`, `ProcessLeaseManager`, pluggable `agy -p` / `custom_cli` `shell=False` execution streamed to rotating `<= 10 MiB` logs, deterministic 4-check pre-push gate, `gh pr create --draft`, quarantine patches, and `MERGED`-only `snapshot.md` refresh).
+- **Phase M4 (Done):** Opt-in pluggable small helper (`helper_bridge.py`, `mode = "off"` by default; OpenRouter / Ollama / `llama.cpp` / LAN & fast cloud tier; `<untrusted_note>` framing; structured-plan bypass), live `sidecar.json` poll-interval sync, full dashboard wiring, and `v2.0.0` docs.

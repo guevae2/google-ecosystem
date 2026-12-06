@@ -225,11 +225,77 @@ def test_detour_prompt_tail_log_and_future_milestone_gates(tmp_path: Path) -> No
     assert tailed["exists"] and tailed["chunk"] == "line1\nline2\n" and tailed["eof"]
 
     for deferred_action in ("approve_and_build", "start_deep_research", "refresh_merged_snapshot"):
-        with pytest.raises(Exception, match="scheduled for a later milestone"):
-            _run(server.call_tool("app_preview_mutation", {"action": deferred_action, "payload": {}}))
+        if deferred_action == "refresh_merged_snapshot":
+            prev = _run(
+                server.call_tool("app_preview_mutation", {"action": deferred_action, "payload": {}})
+            ).structured_content
+            confirmed = _run(
+                server.call_tool("app_confirm_mutation", {"approval_id": prev["approval_id"]})
+            ).structured_content
+            assert confirmed["ok"] is True and confirmed["refresh"]["checked"] == 0
+        else:
+            with pytest.raises(Exception):
+                _run(server.call_tool("app_preview_mutation", {"action": deferred_action, "payload": {}}))
 
     with pytest.raises(Exception, match="Unsupported mutation action"):
         _run(server.call_tool("app_preview_mutation", {"action": "nuke_repo", "payload": {}}))
+
+    # Triage rough note mutation works deterministically when helper=off
+    triage_prev = _run(
+        server.call_tool(
+            "app_preview_mutation",
+            {"action": "triage_rough_note", "payload": {"text": "Fix alpha build bug"}},
+        )
+    ).structured_content
+    triage_res = _run(
+        server.call_tool("app_confirm_mutation", {"approval_id": triage_prev["approval_id"]})
+    ).structured_content
+    assert triage_res["triage"]["suggested_slug"] == "alpha"
+    assert triage_res["triage"]["used_model"] is False
+
+    # Poll interval change auto-updates an already-installed hub-watcher sidecar.json without touching config.json
+    # AND preserves existing wake mode (Mode 1 '--wake none' stays '--wake none'; Mode 2 '--wake review' stays 'review').
+    sidecar_cfg = tmp_path / "agy-cfg"
+    sidecar_file = sidecar_cfg / "sidecars" / "hub-watcher" / "sidecar.json"
+    sidecar_file.parent.mkdir(parents=True)
+    sidecar_file.write_text(
+        '{"args": ["auto-pull", "--wake", "none", "CRON_TZ=UTC */5 * * * *"]}\n',
+        encoding="utf-8",
+    )
+    server2 = create_server(
+        registry_path=str(reg_path),
+        state_dir=state_dir,
+        plugin_data_dir=tmp_path / "plugin-data",
+        sidecar_config_dir=sidecar_cfg,
+    )
+    poll_prev = _run(
+        server2.call_tool("app_preview_mutation", {"action": "set_poll_interval", "payload": {"interval": "15m"}})
+    ).structured_content
+    poll_conf = _run(
+        server2.call_tool("app_confirm_mutation", {"approval_id": poll_prev["approval_id"]})
+    ).structured_content
+    assert poll_conf["sidecar_updated"] is True
+    assert poll_conf["sidecar_wake"] == "none"
+    updated_sidecar_text = sidecar_file.read_text(encoding="utf-8")
+    assert "*/15 * * * *" in updated_sidecar_text
+    assert '"none"' in updated_sidecar_text
+    assert '"review"' not in updated_sidecar_text
+    assert not (sidecar_cfg / "config.json").exists()
+
+    # Now switch installed sidecar to Mode 2 ('--wake review') and confirm cadence change preserves 'review'
+    sidecar_file.write_text(
+        '{"args": ["auto-pull", "--wake", "review", "CRON_TZ=UTC */15 * * * *"]}\n',
+        encoding="utf-8",
+    )
+    poll_prev2 = _run(
+        server2.call_tool("app_preview_mutation", {"action": "set_poll_interval", "payload": {"interval": "5m"}})
+    ).structured_content
+    poll_conf2 = _run(
+        server2.call_tool("app_confirm_mutation", {"approval_id": poll_prev2["approval_id"]})
+    ).structured_content
+    assert poll_conf2["sidecar_updated"] is True
+    assert poll_conf2["sidecar_wake"] == "review"
+    assert '"review"' in sidecar_file.read_text(encoding="utf-8")
 
     # Reject raw secret key at preview time before minting any approval token
     with pytest.raises(Exception, match="credential_env"):

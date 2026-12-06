@@ -19,6 +19,9 @@ LINE_SEP_RE = re.compile(r"[\r\n\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
 VALID_HANDOFF_MODES = frozenset(
     {"1A-github", "1A-hf", "1A-cloudrun", "1A-local", "1A-workers", "1B"}
 )
+VALID_EXECUTION_MODES = frozenset({"review", "auto_branch"})
+VALID_RUNNER_PROFILES = frozenset({"agy", "custom_cli"})
+BRANCH_NAME_RE = re.compile(r"^[A-Za-z0-9._/-]{1,80}$")
 GIT_HUB_HANDOFF_MODES = frozenset({"1A-github", "1A-hf"})
 PRUNE_DIRS = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"})
 
@@ -191,6 +194,12 @@ def _build_project_record(
     hub_repo: str | None = None,
     notebook_id: str | None = None,
     alias_of: str | None = None,
+    execution_mode: str | None = None,
+    base_branch: str | None = None,
+    runner_profile: str | None = None,
+    custom_runner_argv: list[str] | None = None,
+    test_command: list[str] | None = None,
+    build_timeout_seconds: int | None = None,
 ) -> dict[str, Any]:
     clean_project = _validate_safe_text(project_name, "project_name")
     clean_tag = tag.strip().upper()
@@ -234,6 +243,38 @@ def _build_project_record(
     clean_alias_of = alias_of.strip() if isinstance(alias_of, str) and alias_of.strip() else None
     if clean_alias_of:
         record["alias_of"] = clean_alias_of
+    if execution_mode is not None:
+        clean_exec = str(execution_mode).strip()
+        if clean_exec not in VALID_EXECUTION_MODES:
+            raise RegistryError(f"execution_mode must be one of {sorted(VALID_EXECUTION_MODES)}.")
+        record["execution_mode"] = clean_exec
+    if base_branch is not None:
+        clean_branch = str(base_branch).strip()
+        if not BRANCH_NAME_RE.fullmatch(clean_branch) or ".." in clean_branch:
+            raise RegistryError(f"Invalid base_branch '{base_branch}'.")
+        record["base_branch"] = clean_branch
+    if runner_profile is not None:
+        clean_runner = str(runner_profile).strip()
+        if clean_runner not in VALID_RUNNER_PROFILES:
+            raise RegistryError(f"runner_profile must be one of {sorted(VALID_RUNNER_PROFILES)}.")
+        record["runner_profile"] = clean_runner
+    if custom_runner_argv is not None:
+        if not isinstance(custom_runner_argv, list) or not all(
+            isinstance(a, str) and a.strip() for a in custom_runner_argv
+        ):
+            raise RegistryError("custom_runner_argv must be a list of non-empty strings.")
+        record["custom_runner_argv"] = list(custom_runner_argv)
+    if test_command is not None:
+        if not isinstance(test_command, list) or not all(
+            isinstance(a, str) and a.strip() for a in test_command
+        ):
+            raise RegistryError("test_command must be a list of non-empty strings.")
+        record["test_command"] = list(test_command)
+    if build_timeout_seconds is not None:
+        timeout_int = int(build_timeout_seconds)
+        if not (60 <= timeout_int <= 7200):
+            raise RegistryError("build_timeout_seconds must be between 60 and 7200.")
+        record["build_timeout_seconds"] = timeout_int
     return record
 
 
@@ -250,6 +291,12 @@ def upsert_project_entry(
     hub_repo: str | None = None,
     notebook_id: str | None = None,
     alias_of: str | None = None,
+    execution_mode: str | None = None,
+    base_branch: str | None = None,
+    runner_profile: str | None = None,
+    custom_runner_argv: list[str] | None = None,
+    test_command: list[str] | None = None,
+    build_timeout_seconds: int | None = None,
     registry_path: str | Path | None = None,
 ) -> Path:
     """Insert or update a project record atomically in `projects.json`."""
@@ -268,6 +315,12 @@ def upsert_project_entry(
         hub_repo=hub_repo,
         notebook_id=notebook_id,
         alias_of=alias_of,
+        execution_mode=execution_mode,
+        base_branch=base_branch,
+        runner_profile=runner_profile,
+        custom_runner_argv=custom_runner_argv,
+        test_command=test_command,
+        build_timeout_seconds=build_timeout_seconds,
     )
     _atomic_write_json(reg_path, data)
     return reg_path

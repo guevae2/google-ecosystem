@@ -1,6 +1,6 @@
 [project]
 name = "ecosystem-plugin-mcp"
-version = "2.0.0a1"
+version = "2.0.0"
 description = "Native Antigravity MCP App dashboard, configurable ETag poller, and worktree safety hooks for google-ecosystem."
 requires-python = ">=3.12,<3.14"
 dependencies = [

@@ -1,7 +1,7 @@
 {
   "name": "google-ecosystem",
   "displayName": "Google Ecosystem",
-  "version": "2.0.0-alpha.1",
+  "version": "2.0.0",
   "description": "Local-first Antigravity plugin uniting Obsidian/.handoff memory, Hub dual-ETag polling, interactive side-pane dashboard, and Track B planning.",
   "author": "Google Ecosystem Contributors",
   "homepage": "https://github.com/guevae2/google-ecosystem",

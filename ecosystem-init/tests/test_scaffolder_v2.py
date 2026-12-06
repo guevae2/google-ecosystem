@@ -722,3 +722,46 @@ def test_init_project_rejects_symlink_escape_and_regular_file_vault_folder(tmp_p
             registry_path=reg_path,
         )
     assert not (repo_file / ".ecosystem.json").exists()
+
+
+def test_upsert_project_entry_roundtrips_mode3_fields(tmp_path: Path) -> None:
+    from ecosystem_init.registry import RegistryError, load_registry, upsert_project_entry
+
+    repo = tmp_path / "mode3-app"
+    repo.mkdir()
+    reg_path = tmp_path / "config" / "projects.json"
+
+    upsert_project_entry(
+        project_name="Mode3 App",
+        tag="MA",
+        repo_dir=repo,
+        obsidian_enabled=False,
+        handoff_dir=repo / ".handoff",
+        handoff_mode="1A-github",
+        hub_repo="owner/hub",
+        execution_mode="auto_branch",
+        base_branch="main",
+        runner_profile="custom_cli",
+        custom_runner_argv=["python3", "runner.py", "{plan_path}"],
+        test_command=["pytest", "-q"],
+        build_timeout_seconds=900,
+        registry_path=reg_path,
+    )
+    loaded = load_registry(reg_path)["projects"]["mode3-app"]
+    assert loaded["execution_mode"] == "auto_branch"
+    assert loaded["base_branch"] == "main"
+    assert loaded["runner_profile"] == "custom_cli"
+    assert loaded["custom_runner_argv"] == ["python3", "runner.py", "{plan_path}"]
+    assert loaded["test_command"] == ["pytest", "-q"]
+    assert loaded["build_timeout_seconds"] == 900
+
+    with pytest.raises(RegistryError, match="execution_mode"):
+        upsert_project_entry(
+            project_name="Mode3 App",
+            tag="MA",
+            repo_dir=repo,
+            obsidian_enabled=False,
+            handoff_dir=repo / ".handoff",
+            execution_mode="invalid_mode",
+            registry_path=reg_path,
+        )
