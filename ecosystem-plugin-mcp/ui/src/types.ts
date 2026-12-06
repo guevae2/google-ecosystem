@@ -2,6 +2,43 @@ export type TabId = "projects" | "inbox" | "research" | "builds" | "settings";
 export type ExecutionMode = "review" | "auto_branch";
 export type PollInterval = "1m" | "5m" | "15m" | "manual";
 
+export type IconName =
+  | "sync"
+  | "refresh"
+  | "projects"
+  | "inbox"
+  | "research"
+  | "builds"
+  | "settings"
+  | "check"
+  | "warn"
+  | "alert"
+  | "file"
+  | "chat"
+  | "copy"
+  | "terminal"
+  | "chevron"
+  | "close"
+  | "spark";
+
+export type BadgeTone = "neutral" | "success" | "warn" | "danger" | "accent";
+export type ToastTone = "info" | "success" | "error";
+
+export interface ToastItem {
+  id: number;
+  tone: ToastTone;
+  text: string;
+}
+
+export interface HelperDraftState {
+  mode: "off" | "triage_preview";
+  provider: "openai_compatible" | "cloud_fast_tier";
+  endpoint: string;
+  model_id: string;
+  credential_env: string;
+  dirty: boolean;
+}
+
 export interface ProjectInfo {
   slug: string;
   project: string;

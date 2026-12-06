@@ -4,33 +4,50 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps";
-import { badge, clearEl, el } from "./dom";
+import { badge, clearEl, el, emptyState, segmentedControl, svgIcon } from "./dom";
 import { PluginRpc } from "./rpc";
 import type {
+  BadgeTone,
   DashboardState,
   ExecutionMode,
+  HelperDraftState,
+  IconName,
+  InboxNote,
   MutationPreview,
   PollInterval,
   ProjectInfo,
   TabId,
+  ToastItem,
+  ToastTone,
 } from "./types";
 
 const rootEl = document.getElementById("app-root")!;
-const app = new App({ name: "Google Ecosystem", version: "2.0.0" });
+const app = new App({ name: "Google Ecosystem", version: "2.0.1" });
 const rpc = new PluginRpc(app);
+
+// Three isolated mount layers keep toasts & modals from wiping form inputs or scroll position.
+const mainMount = el("div", { className: "shell" });
+const modalMount = el("div");
+const toastMount = el("div", { className: "toast-stack" });
+rootEl.appendChild(mainMount);
+rootEl.appendChild(modalMount);
+rootEl.appendChild(toastMount);
 
 interface AppViewState {
   data: DashboardState | null;
   activeTab: TabId;
   selectedProject: string;
   busy: boolean;
-  notice: string;
-  error: string;
+  syncing: boolean;
   pendingApproval: MutationPreview | null;
+  toasts: ToastItem[];
   detourGoal: string;
   detourOutput: string;
   roughNoteInput: string;
   triageOutput: string;
+  triageOpen: boolean;
+  diagOpen: boolean;
+  helperDraft: HelperDraftState | null;
   jobLogId: string;
   jobLogOffset: number;
   jobLogText: string;
@@ -41,104 +58,243 @@ const view: AppViewState = {
   activeTab: "projects",
   selectedProject: "",
   busy: false,
-  notice: "",
-  error: "",
+  syncing: false,
   pendingApproval: null,
+  toasts: [],
   detourGoal: "",
   detourOutput: "",
   roughNoteInput: "",
   triageOutput: "",
+  triageOpen: false,
+  diagOpen: false,
+  helperDraft: null,
   jobLogId: "",
   jobLogOffset: 0,
   jobLogText: "",
 };
 
+const DANGER_ACTIONS = new Set(["cancel_deep_research", "reset_quarantine"]);
+
 let logTimer: number | null = null;
 let initializedFromResult = false;
+let hostExplicitTheme = false;
+let toastSeq = 0;
+let lastModalTrigger: HTMLElement | null = null;
+let activeModalApprovalId: string | null = null;
+let initialResultWasFiltered = false;
+
+window.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && view.pendingApproval && !view.busy) {
+    ev.preventDefault();
+    closeModal(true);
+  }
+});
+
+function setThemeAttribute(theme: "dark" | "light"): void {
+  document.documentElement.dataset.theme = theme;
+  document.body.dataset.theme = theme;
+}
 
 function applyThemeContext(ctx: McpUiHostContext | null | undefined): void {
   if (!ctx) return;
-  if (ctx.theme) {
+  if (ctx.theme === "dark" || ctx.theme === "light") {
+    hostExplicitTheme = true;
     applyDocumentTheme(ctx.theme);
+    setThemeAttribute(ctx.theme);
   }
   if (ctx.styles?.variables) {
     applyHostStyleVariables(ctx.styles.variables);
   }
 }
 
-function setStatus(notice: string, error = ""): void {
-  view.notice = notice;
-  view.error = error;
-  render();
+const darkMedia =
+  typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-color-scheme: dark)")
+    : null;
+if (darkMedia) {
+  setThemeAttribute(darkMedia.matches ? "dark" : "light");
+  darkMedia.addEventListener("change", (ev) => {
+    if (!hostExplicitTheme) {
+      setThemeAttribute(ev.matches ? "dark" : "light");
+    }
+  });
 }
 
-async function refreshState(preserveNotice = true): Promise<void> {
+function pushToast(text: string, tone: ToastTone = "info"): void {
+  const clean = text.trim();
+  if (!clean) return;
+  const id = ++toastSeq;
+  // Keep stack concise (max 3 visible)
+  view.toasts = [...view.toasts.slice(-2), { id, tone, text: clean }];
+  renderToasts();
+  if (tone !== "error") {
+    window.setTimeout(() => dismissToast(id), 4500);
+  }
+}
+
+function dismissToast(id: number): void {
+  const next = view.toasts.filter((t) => t.id !== id);
+  if (next.length !== view.toasts.length) {
+    view.toasts = next;
+    renderToasts();
+  }
+}
+
+function renderToasts(): void {
+  clearEl(toastMount);
+  for (const t of view.toasts) {
+    const iconName: IconName =
+      t.tone === "error" ? "alert" : t.tone === "success" ? "check" : "spark";
+    toastMount.appendChild(
+      el("div", {
+        className: `toast toast-${t.tone}`,
+        attrs: {
+          role: t.tone === "error" ? "alert" : "status",
+          "aria-live": t.tone === "error" ? "assertive" : "polite",
+        },
+        children: [
+          svgIcon(iconName, 14),
+          el("span", { className: "toast-text", text: t.text }),
+          el("button", {
+            className: "btn btn-ghost btn-icon",
+            attrs: { type: "button", "aria-label": "Dismiss notification" },
+            children: [svgIcon("close", 13)],
+            onClick: () => dismissToast(t.id),
+          }),
+        ],
+      }),
+    );
+  }
+}
+
+function syncHelperDraftFromData(data: DashboardState, force = false): void {
+  if (!force && view.helperDraft?.dirty) return;
+  const h = data.small_helper;
+  view.helperDraft = {
+    mode: h.mode,
+    provider: h.provider,
+    endpoint: h.endpoint,
+    model_id: h.model_id,
+    credential_env: h.credential_env,
+    dirty: false,
+  };
+}
+
+function formatShortTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso.slice(0, 16);
+  const diffSec = Math.floor((Date.now() - dt.getTime()) / 1000);
+  if (diffSec >= 0 && diffSec < 60) return "just now";
+  if (diffSec >= 60 && diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec >= 3600 && diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return dt.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function formatExpiryClock(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function formatCadenceLabel(interval: PollInterval): string {
+  return interval === "manual" ? "Manual" : `Auto · ${interval}`;
+}
+
+async function copyText(value: string, label: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(value);
+    pushToast(`Copied ${label} to clipboard.`, "success");
+  } catch {
+    pushToast(`Clipboard blocked; select text manually to copy ${label}.`, "info");
+  }
+}
+
+async function refreshState(silent = false): Promise<void> {
   if (view.busy) return;
   view.busy = true;
-  if (!preserveNotice) {
-    view.notice = "";
-    view.error = "";
-  }
-  render();
+  renderMain();
   try {
-    const fresh = await rpc.getState(view.selectedProject);
+    // Always fetch the full global snapshot so KPI strip & Project Filter stay accurate.
+    const fresh = await rpc.getState("");
     view.data = fresh;
-    if (!view.selectedProject && fresh.selected_project) {
+    syncHelperDraftFromData(fresh);
+    if (view.selectedProject && !fresh.projects.some((p) => p.slug === view.selectedProject)) {
+      view.selectedProject = "";
+    } else if (!view.selectedProject && fresh.selected_project && fresh.projects.some((p) => p.slug === fresh.selected_project)) {
       view.selectedProject = fresh.selected_project;
     }
     updateLogPolling();
+    if (!silent) {
+      pushToast("Dashboard refreshed.", "info");
+    }
   } catch (err) {
-    view.error = err instanceof Error ? err.message : String(err);
+    pushToast(err instanceof Error ? err.message : String(err), "error");
   } finally {
     view.busy = false;
-    render();
+    renderMain();
   }
 }
 
 async function requestPreview(action: string, payload: Record<string, unknown>): Promise<void> {
   if (view.busy) return;
+  lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   view.busy = true;
-  view.error = "";
-  render();
+  renderMain();
   try {
     view.pendingApproval = await rpc.previewMutation(action, payload);
   } catch (err) {
-    view.error = err instanceof Error ? err.message : String(err);
+    pushToast(err instanceof Error ? err.message : String(err), "error");
   } finally {
     view.busy = false;
-    render();
+    renderMain();
+    renderModal();
   }
+}
+
+function closeModal(restoreFocus = true): void {
+  view.pendingApproval = null;
+  activeModalApprovalId = null;
+  renderModal();
+  if (restoreFocus && lastModalTrigger && lastModalTrigger.isConnected) {
+    lastModalTrigger.focus();
+  }
+  lastModalTrigger = null;
 }
 
 async function confirmPending(): Promise<void> {
   const pending = view.pendingApproval;
   if (!pending || view.busy) return;
   view.busy = true;
-  view.error = "";
-  render();
+  renderModal();
   try {
     const res = await rpc.confirmMutation(
       pending.approval_id,
       pending.state_revision,
       pending.projects_json_sha256,
     );
-    view.pendingApproval = null;
+    closeModal(false);
     if (pending.action === "triage_rough_note" && res.triage && typeof res.triage === "object") {
       const t = res.triage as Record<string, unknown>;
+      view.triageOpen = true;
       view.triageOutput =
-        `Project: ${String(t.suggested_slug || "(unmatched)")} • ` +
+        `Project: ${String(t.suggested_slug || "(unmatched)")} · ` +
         `Model used: ${String(Boolean(t.used_model))}\n${String(t.summary || "")}`;
     }
-    view.notice = `Applied: ${pending.summary}`;
+    if (pending.action === "configure_helper" && view.helperDraft) {
+      view.helperDraft.dirty = false;
+    }
+    pushToast(pending.summary, "success");
     view.busy = false;
     await refreshState(true);
     return;
   } catch (err) {
-    view.pendingApproval = null;
-    view.error = err instanceof Error ? err.message : String(err);
+    closeModal(true);
+    pushToast(err instanceof Error ? err.message : String(err), "error");
   } finally {
     view.busy = false;
-    render();
+    renderMain();
+    renderModal();
   }
 }
 
@@ -164,10 +320,16 @@ function updateLogPolling(): void {
       if (chunk.chunk) {
         view.jobLogText = (view.jobLogText + chunk.chunk).slice(-32768);
         view.jobLogOffset = chunk.next_offset;
-        render();
+        const pre = document.getElementById("ge-log-viewer");
+        if (pre) {
+          pre.textContent = view.jobLogText;
+          pre.scrollTop = pre.scrollHeight;
+        } else {
+          renderMain();
+        }
       }
     } catch {
-      // Ignore transient poll glitches while job runs
+      // Ignore transient poll glitches while active job runs
     }
   }, 3000);
 }
@@ -181,11 +343,30 @@ document.addEventListener("visibilitychange", () => {
 });
 
 async function switchTab(tab: TabId): Promise<void> {
+  if (view.activeTab === tab) return;
   view.activeTab = tab;
   updateLogPolling();
-  render();
+  renderMain();
   try {
     await rpc.saveUiPrefs(tab, view.selectedProject);
+  } catch {
+    // Best-effort preference persistence
+  }
+}
+
+async function setSelectedProject(slug: string, jumpTab?: TabId): Promise<void> {
+  view.selectedProject = slug;
+  if (jumpTab) {
+    view.activeTab = jumpTab;
+  }
+  updateLogPolling();
+  renderMain();
+  if (slug === "" && initialResultWasFiltered) {
+    initialResultWasFiltered = false;
+    void refreshState(true);
+  }
+  try {
+    await rpc.saveUiPrefs(view.activeTab, view.selectedProject);
   } catch {
     // Best-effort preference persistence
   }
@@ -194,137 +375,259 @@ async function switchTab(tab: TabId): Promise<void> {
 async function runSyncNow(): Promise<void> {
   if (view.busy) return;
   view.busy = true;
-  view.error = "";
-  view.notice = "Polling Hub...";
-  render();
+  view.syncing = true;
+  renderMain();
   try {
     const res = await rpc.syncNow(view.selectedProject);
     const landed = Number(res.landed ?? 0);
     const idle304 = Number(res.not_modified_304 ?? 0);
     const delegated = Number(res.skipped_delegated ?? 0);
-    view.notice =
+    const msg =
       res.status === "locked"
         ? String(res.message ?? "Sync already in progress.")
-        : `Sync complete: ${landed} landed, ${idle304} idle (304), ${delegated} delegated.`;
+        : landed > 0
+          ? `Synced ${landed} new plan${landed === 1 ? "" : "s"} (${idle304} idle, ${delegated} delegated).`
+          : `Up to date (${idle304} idle 304 · 0 tokens).`;
+    pushToast(msg, landed > 0 ? "success" : "info");
     view.busy = false;
+    view.syncing = false;
     await refreshState(true);
     return;
   } catch (err) {
-    view.error = err instanceof Error ? err.message : String(err);
+    pushToast(err instanceof Error ? err.message : String(err), "error");
   } finally {
     view.busy = false;
-    render();
+    view.syncing = false;
+    renderMain();
   }
 }
 
 async function openJobLog(jobId: string): Promise<void> {
-  view.jobLogId = jobId;
+  const cleanId = jobId.trim();
+  if (!cleanId) return;
+  view.jobLogId = cleanId;
   view.jobLogOffset = 0;
   try {
-    const res = await rpc.tailJobLog(jobId, 0);
+    const res = await rpc.tailJobLog(cleanId, 0);
     view.jobLogOffset = res.next_offset;
-    view.jobLogText = res.exists ? res.chunk || "(empty log)" : `No log found for '${jobId}'.`;
-    await switchTab("builds");
+    view.jobLogText = res.exists ? res.chunk || "(empty log)" : `No log found for '${cleanId}'.`;
+    view.activeTab = "builds";
+    updateLogPolling();
+    renderMain();
+    void rpc.saveUiPrefs("builds", view.selectedProject).catch(() => {});
   } catch (err) {
-    setStatus("", err instanceof Error ? err.message : String(err));
+    pushToast(err instanceof Error ? err.message : String(err), "error");
   }
 }
 
+function projectTagLookup(data: DashboardState, slug: string): string {
+  const match = data.projects.find((p) => p.slug === slug);
+  return match?.tag || slug.toUpperCase().slice(0, 4);
+}
+
+/* ==================== TAB 1: PROJECTS ==================== */
+
 function renderProjectsTab(data: DashboardState): HTMLElement {
-  const list = el("div", { className: "card-list" });
-  if (!data.projects.length) {
-    list.appendChild(
-      el("div", {
-        className: "card",
-        children: [
-          el("div", { className: "card-title", text: "No registered projects yet" }),
-          el("div", {
-            className: "muted",
-            text: "Run `ecosystem-init` or `ecosystem-init --register-only` in a project workspace, then click Refresh.",
-          }),
-        ],
-      }),
-    );
-    return list;
+  const visible = view.selectedProject
+    ? data.projects.filter((p) => p.slug === view.selectedProject)
+    : data.projects;
+
+  if (!visible.length) {
+    return emptyState({
+      icon: "projects",
+      title: view.selectedProject ? "No matching project" : "No registered projects yet",
+      description: view.selectedProject
+        ? "Clear the active project filter to view all registered repositories."
+        : "Run ecosystem-init (or ecosystem-init --register-only) in a workspace, then refresh.",
+      actionLabel: view.selectedProject ? "Show All Projects" : "Refresh",
+      onAction: () => {
+        if (view.selectedProject) {
+          void setSelectedProject("");
+        } else {
+          void refreshState(false);
+        }
+      },
+    });
   }
 
-  for (const p of data.projects) {
-    list.appendChild(renderProjectCard(p));
+  const grid = el("div", { className: "grid-projects" });
+  for (const p of visible) {
+    grid.appendChild(renderProjectCard(p));
   }
-  return list;
+  return grid;
 }
 
 function renderProjectCard(p: ProjectInfo): HTMLElement {
-  const modeSelect = el("select", {
-    attrs: { "aria-label": `Execution mode for ${p.slug}` },
-    children: [
-      el("option", { text: "Review first (Mode 2)", attrs: { value: "review" } }),
-      el("option", { text: "Auto-build branch (Mode 3)", attrs: { value: "auto_branch" } }),
+  const statusText =
+    p.quarantined_count > 0
+      ? `${p.quarantined_count} Quarantined`
+      : p.pending_notes_count > 0
+        ? `${p.pending_notes_count} Ready`
+        : "Synced";
+  const statusTone: BadgeTone =
+    p.quarantined_count > 0 ? "danger" : p.pending_notes_count > 0 ? "warn" : "success";
+
+  const modeToggle = segmentedControl<ExecutionMode>({
+    ariaLabel: `Execution mode for ${p.slug}`,
+    value: p.execution_mode,
+    compact: true,
+    disabled: view.busy,
+    options: [
+      { value: "review", label: "Review first" },
+      { value: "auto_branch", label: "Auto-branch" },
     ],
-  }) as HTMLSelectElement;
-  modeSelect.value = p.execution_mode;
-  modeSelect.disabled = view.busy;
-  modeSelect.addEventListener("change", () => {
-    const nextMode = modeSelect.value as ExecutionMode;
-    if (nextMode !== p.execution_mode) {
+    onChange: (nextMode) => {
       void requestPreview("set_project_mode", {
         project_slug: p.slug,
         execution_mode: nextMode,
       });
-    }
+    },
   });
 
-  const badges = el("div", {
-    className: "row",
-    children: [
-      badge(p.tag || "NO-TAG", "neutral"),
-      badge(p.handoff_mode, "neutral"),
-      badge(
-        `${p.pending_notes_count} approved / ${p.total_notes_count} notes`,
-        p.pending_notes_count > 0 ? "warn" : "success",
-      ),
-      p.quarantined_count > 0 ? badge(`${p.quarantined_count} quarantined`, "danger") : null,
-      badge(p.obsidian_enabled ? "Obsidian" : "Plain .handoff", "neutral"),
-    ],
-  });
-
-  const actions = el("div", {
-    className: "row",
-    children: [
-      modeSelect,
-      el("button", {
-        className: "btn",
-        text: "Research",
-        onClick: () => {
-          view.selectedProject = p.slug;
-          void switchTab("research");
-        },
-      }),
-      p.quarantined_count > 0
-        ? el("button", {
-            className: "btn btn-danger",
-            text: "Reset & Retry",
-            onClick: () => {
-              void requestPreview("reset_quarantine", { project_slug: p.slug });
-            },
-          })
-        : null,
-    ],
-  });
+  const hubSummary = p.hub_repo || (p.handoff_mode === "1B" ? "Google Drive" : p.handoff_mode);
+  const storageLabel = p.obsidian_enabled ? "Obsidian" : "Plain .handoff";
 
   return el("div", {
-    className: "card",
+    className: p.quarantined_count > 0 ? "card card-danger" : p.pending_notes_count > 0 ? "card card-accent" : "card",
     children: [
       el("div", {
         className: "card-head",
         children: [
-          el("div", { className: "card-title", text: `${p.project} (${p.slug})` }),
-          badges,
+          el("div", {
+            className: "card-title-group",
+            children: [
+              el("span", { className: "card-title", text: p.project }),
+              badge(p.tag || "PR", "neutral", { mono: true }),
+            ],
+          }),
+          badge(statusText, statusTone, { pulse: p.pending_notes_count > 0 }),
         ],
       }),
       el("div", {
         className: "muted",
-        text: `${p.repo || "No local repo"} • Hub: ${p.hub_repo || "local/Drive"}`,
+        text: `Hub: ${hubSummary} · ${storageLabel}`,
+        attrs: p.repo ? { title: p.repo } : {},
+      }),
+      el("div", {
+        className: "row-between",
+        children: [
+          modeToggle,
+          el("div", {
+            className: "row",
+            children: [
+              el("button", {
+                className: "btn btn-ghost",
+                attrs: { type: "button" },
+                children: [svgIcon("inbox", 13), "Inbox"],
+                onClick: () => void setSelectedProject(p.slug, "inbox"),
+              }),
+              el("button", {
+                className: "btn btn-ghost",
+                attrs: { type: "button" },
+                children: [svgIcon("research", 13), "Research"],
+                onClick: () => void setSelectedProject(p.slug, "research"),
+              }),
+              p.quarantined_count > 0
+                ? el("button", {
+                    className: "btn btn-danger",
+                    attrs: { type: "button" },
+                    text: "Reset & Retry",
+                    onClick: () => void requestPreview("reset_quarantine", { project_slug: p.slug }),
+                  })
+                : null,
+            ],
+          }),
+        ],
+      }),
+    ],
+  });
+}
+
+/* ==================== TAB 2: INBOX (DECISION-FIRST) ==================== */
+
+function renderInboxNoteCard(
+  data: DashboardState,
+  n: InboxNote,
+  canSendMessage: boolean,
+  isReady: boolean,
+): HTMLElement {
+  const tone: BadgeTone =
+    n.status === "approved" ? "warn" : n.status === "implemented" ? "success" : "neutral";
+  const statusLabel =
+    n.status === "approved"
+      ? "Approved"
+      : n.status === "implemented"
+        ? "Implemented"
+        : n.status || "Draft";
+  const tagLabel = projectTagLookup(data, n.project_slug);
+  const datePart = n.updated ? formatShortTime(n.updated) : "";
+
+  const actions = el("div", {
+    className: "row",
+    children: [
+      isReady
+        ? el("button", {
+            className: "btn btn-primary",
+            attrs: { type: "button", ...(view.busy ? { disabled: "true" } : {}) },
+            children: [svgIcon("builds", 13), "Approve & Build"],
+            onClick: () => {
+              void requestPreview("approve_and_build", {
+                project_slug: n.project_slug,
+                plan_path: n.path,
+                push_and_pr: true,
+              });
+            },
+          })
+        : null,
+      canSendMessage
+        ? el("button", {
+            className: "btn btn-secondary",
+            attrs: { type: "button" },
+            children: [svgIcon("chat", 13), "Review in Chat"],
+            onClick: async () => {
+              const ok = await rpc.openPlanInNewChat(n.project_slug, n.filename, n.path);
+              pushToast(
+                ok
+                  ? `Opened read-only review chat for ${n.filename}.`
+                  : "Host declined new chat request.",
+                ok ? "success" : "info",
+              );
+            },
+          })
+        : null,
+      el("button", {
+        className: "btn btn-ghost",
+        attrs: { type: "button" },
+        children: [svgIcon("file", 13), "Open File"],
+        onClick: async () => {
+          const ok = await rpc.openFileInAuxPane(n.file_uri);
+          if (!ok) {
+            pushToast(`Plan file: ${n.path}`, "info");
+          }
+        },
+      }),
+    ],
+  });
+
+  return el("div", {
+    className: isReady ? "card card-accent" : "card card-subtle",
+    children: [
+      el("div", {
+        className: "card-head",
+        children: [
+          el("div", {
+            className: "card-title-group",
+            children: [
+              badge(tagLabel, "neutral", { mono: true }),
+              el("span", { className: "card-title", text: n.title || n.filename }),
+            ],
+          }),
+          badge(statusLabel, tone, { pulse: isReady }),
+        ],
+      }),
+      el("div", {
+        className: "subtle-meta mono",
+        text: datePart ? `${datePart} · ${n.filename}` : n.filename,
       }),
       actions,
     ],
@@ -332,297 +635,365 @@ function renderProjectCard(p: ProjectInfo): HTMLElement {
 }
 
 function renderInboxTab(data: DashboardState): HTMLElement {
-  const wrap = el("div", { className: "card-list" });
+  const wrap = el("div", { className: "stack" });
   const caps = app.getHostCapabilities();
   const canSendMessage = Boolean(caps?.message);
 
-  if (data.quarantined.length > 0) {
-    for (const q of data.quarantined) {
-      wrap.appendChild(
-        el("div", {
-          className: "card",
-          children: [
-            el("div", {
-              className: "card-head",
-              children: [
-                el("div", {
-                  className: "card-title",
-                  text: `Quarantined: ${q.project_slug} (${q.strikes} strikes)`,
-                }),
-                badge("QUARANTINED", "danger"),
-              ],
-            }),
-            el("div", { className: "muted", text: q.last_error || "Repeated failure" }),
-            el("div", {
-              className: "row",
-              children: [
-                el("button", {
-                  className: "btn btn-danger",
-                  text: "Reset & Retry",
-                  onClick: () => {
-                    void requestPreview("reset_quarantine", {
-                      project_slug: q.project_slug,
-                      plan_sha256: q.plan_sha256,
-                    });
-                  },
-                }),
-              ],
-            }),
-          ],
-        }),
-      );
+  const quarantined = view.selectedProject
+    ? data.quarantined.filter((q) => q.project_slug === view.selectedProject)
+    : data.quarantined;
+
+  for (const q of quarantined) {
+    wrap.appendChild(
+      el("div", {
+        className: "card card-danger",
+        children: [
+          el("div", {
+            className: "card-head",
+            children: [
+              el("div", {
+                className: "card-title-group",
+                children: [
+                  svgIcon("warn", 15),
+                  el("span", {
+                    className: "card-title",
+                    text: `Quarantined · ${q.project_slug} (${q.strikes} strikes)`,
+                  }),
+                ],
+              }),
+              badge("Blocked", "danger"),
+            ],
+          }),
+          q.last_error ? el("div", { className: "error-inline", text: q.last_error }) : null,
+          el("div", {
+            className: "row",
+            children: [
+              el("button", {
+                className: "btn btn-danger",
+                attrs: { type: "button" },
+                text: "Reset & Retry",
+                onClick: () =>
+                  void requestPreview("reset_quarantine", {
+                    project_slug: q.project_slug,
+                    plan_sha256: q.plan_sha256,
+                  }),
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+  }
+
+  const filteredNotes = view.selectedProject
+    ? data.inbox_notes.filter((n) => n.project_slug === view.selectedProject)
+    : data.inbox_notes;
+
+  const readyNotes = filteredNotes
+    .filter((n) => n.status === "approved")
+    .sort((a, b) => b.mtime - a.mtime);
+  const otherNotes = filteredNotes
+    .filter((n) => n.status !== "approved")
+    .sort((a, b) => b.mtime - a.mtime);
+
+  if (readyNotes.length > 0) {
+    wrap.appendChild(el("div", { className: "section-label", text: `Ready to Act (${readyNotes.length})` }));
+    for (const n of readyNotes) {
+      wrap.appendChild(renderInboxNoteCard(data, n, canSendMessage, true));
+    }
+  } else if (otherNotes.length === 0 && quarantined.length === 0) {
+    wrap.appendChild(
+      emptyState({
+        icon: "inbox",
+        title: "Inbox is clear",
+        description: view.selectedProject
+          ? "No local handoff plans found for this project yet."
+          : "No approved plans waiting. Click Sync Now to pull freshly approved plans from your private Hub.",
+        actionLabel: "Sync Now",
+        onAction: () => void runSyncNow(),
+      }),
+    );
+  }
+
+  if (otherNotes.length > 0) {
+    wrap.appendChild(el("div", { className: "section-label", text: `Other Plans (${otherNotes.length})` }));
+    for (const n of otherNotes) {
+      wrap.appendChild(renderInboxNoteCard(data, n, canSendMessage, false));
     }
   }
 
-  // Rough-note triage box (0 tokens when helper=off; uses configured helper when enabled)
+  // Collapsed Rough Note Triage drawer sits cleanly BELOW actionable plans
   const roughInput = el("textarea", {
-    attrs: { placeholder: "Drop a rough unstructured note to classify its target project..." },
+    className: "input",
+    attrs: { placeholder: "Paste an unstructured note or idea to classify its target project..." },
   }) as HTMLTextAreaElement;
   roughInput.value = view.roughNoteInput;
   roughInput.addEventListener("input", () => {
     view.roughNoteInput = roughInput.value;
   });
-  wrap.appendChild(
-    el("div", {
-      className: "card",
-      children: [
-        el("div", {
-          className: "card-head",
-          children: [
-            el("div", { className: "card-title", text: "Rough Note Triage" }),
-            badge(data.small_helper.mode === "off" ? "Deterministic (0 tok)" : data.small_helper.provider, "neutral"),
-          ],
-        }),
-        roughInput,
-        el("div", {
-          className: "row",
-          children: [
-            el("button", {
-              className: "btn",
-              text: "Triage Note",
-              onClick: () => {
-                if (!roughInput.value.trim()) return;
-                void requestPreview("triage_rough_note", { text: roughInput.value.trim() });
-              },
-            }),
-          ],
-        }),
-        view.triageOutput ? el("pre", { className: "pre-box", text: view.triageOutput }) : null,
-      ],
-    }),
-  );
 
-  if (!data.inbox_notes.length) {
-    wrap.appendChild(
-      el("div", {
-        className: "card",
+  const triageDetails = el("details", {
+    className: "collapsible-panel",
+    attrs: view.triageOpen ? { open: "true" } : {},
+    children: [
+      el("summary", {
         children: [
-          el("div", { className: "card-title", text: "No local handoff notes found" }),
-          el("div", {
-            className: "muted",
-            text: "Click Sync Now to pull newly approved plans from your private Hub.",
+          el("span", {
+            className: "row",
+            children: [
+              svgIcon("chevron", 14, "collapsible-chevron"),
+              "Rough Note Triage",
+            ],
           }),
+          badge(
+            data.small_helper.mode === "off" ? "0-token local" : "Helper active",
+            data.small_helper.mode === "off" ? "neutral" : "accent",
+          ),
         ],
       }),
-    );
-    return wrap;
-  }
-
-  for (const n of data.inbox_notes) {
-    const tone =
-      n.status === "approved" ? "warn" : n.status === "implemented" ? "success" : "neutral";
-    const rowBtns = el("div", {
-      className: "row",
-      children: [
-        el("button", {
-          className: "btn",
-          text: "Open Plan File",
-          onClick: async () => {
-            const ok = await rpc.openFileInAuxPane(n.file_uri);
-            if (!ok) {
-              setStatus(`Plan path: ${n.path}`);
-            }
-          },
-        }),
-        canSendMessage
-          ? el("button", {
-              className: "btn",
-              text: "Open in New Chat",
-              onClick: async () => {
-                const ok = await rpc.openPlanInNewChat(n.project_slug, n.filename, n.path);
-                setStatus(
-                  ok
-                    ? `Opened read-only review chat for ${n.filename}.`
-                    : "Host declined new chat request.",
-                );
-              },
-            })
-          : null,
-        n.status === "approved"
-          ? el("button", {
-              className: "btn btn-primary",
-              text: "Approve & Build (Draft PR)",
-              onClick: () => {
-                void requestPreview("approve_and_build", {
-                  project_slug: n.project_slug,
-                  plan_path: n.path,
-                  push_and_pr: true,
-                });
-              },
-            })
-          : null,
-      ],
-    });
-
-    wrap.appendChild(
       el("div", {
-        className: "card",
+        className: "collapsible-body",
         children: [
+          roughInput,
           el("div", {
-            className: "card-head",
+            className: "row",
             children: [
-              el("div", { className: "card-title", text: n.filename }),
-              el("div", {
-                className: "row",
-                children: [badge(n.project_slug, "neutral"), badge(n.status, tone)],
+              el("button", {
+                className: "btn btn-secondary",
+                attrs: { type: "button", ...(view.busy ? { disabled: "true" } : {}) },
+                children: [svgIcon("spark", 13), "Triage Note"],
+                onClick: () => {
+                  const text = roughInput.value.trim();
+                  if (!text) {
+                    pushToast("Enter a rough note first.", "info");
+                    return;
+                  }
+                  void requestPreview("triage_rough_note", { text });
+                },
               }),
             ],
           }),
-          el("div", {
-            className: "muted",
-            text: `${n.title} • handler=${n.handler} • ${n.updated || "no date"}`,
-          }),
-          rowBtns,
+          view.triageOutput ? el("pre", { className: "pre-box", text: view.triageOutput }) : null,
         ],
       }),
-    );
-  }
+    ],
+  }) as HTMLDetailsElement;
+  triageDetails.addEventListener("toggle", () => {
+    view.triageOpen = triageDetails.open;
+  });
+  wrap.appendChild(triageDetails);
+
   return wrap;
 }
 
+/* ==================== TAB 3: RESEARCH (TRACK A & B) ==================== */
+
 function renderResearchTab(data: DashboardState): HTMLElement {
-  const wrap = el("div", { className: "card-list" });
+  const split = el("div", { className: "grid-split" });
+  const leftCol = el("div", { className: "stack" });
+  const rightCol = el("div", { className: "stack" });
+
   const slugOptions = data.projects.map((p) =>
-    el("option", { text: `${p.project} (${p.slug})`, attrs: { value: p.slug } }),
+    el("option", { text: `${p.tag} · ${p.project}`, attrs: { value: p.slug } }),
   );
   const projSelect = el("select", {
-    attrs: { "aria-label": "Project for research prompt" },
+    className: "input",
+    attrs: { "aria-label": "Target project for research" },
     children: slugOptions.length
       ? slugOptions
       : [el("option", { text: "No registered project", attrs: { value: "" } })],
   }) as HTMLSelectElement;
-  if (view.selectedProject && data.projects.some((p) => p.slug === view.selectedProject)) {
-    projSelect.value = view.selectedProject;
-  } else if (data.projects[0]) {
-    projSelect.value = data.projects[0].slug;
-    view.selectedProject = data.projects[0].slug;
-  }
+
+  const targetDefault =
+    view.selectedProject && data.projects.some((p) => p.slug === view.selectedProject)
+      ? view.selectedProject
+      : data.projects[0]?.slug || "";
+  projSelect.value = targetDefault;
   projSelect.addEventListener("change", () => {
-    view.selectedProject = projSelect.value;
+    void setSelectedProject(projSelect.value);
   });
 
   const goalInput = el("textarea", {
-    attrs: { placeholder: "Describe the feature, bug, or architecture goal..." },
+    className: "input",
+    attrs: { placeholder: "Describe the feature, architecture change, or problem to research..." },
   }) as HTMLTextAreaElement;
   goalInput.value = view.detourGoal;
   goalInput.addEventListener("input", () => {
     view.detourGoal = goalInput.value;
   });
 
-  const genCard = el("div", {
-    className: "card",
+  const trackBCard = el("div", {
+    className: "subcard",
     children: [
       el("div", {
-        className: "card-head",
+        className: "row-between",
         children: [
-          el("div", { className: "card-title", text: "Research & Plan Intake (Track A & Track B)" }),
-          badge(
-            `Track A: ${data.deep_research.daily_count}/${data.deep_research.daily_job_cap} today`,
-            data.deep_research.enabled ? "success" : "neutral",
-          ),
+          el("span", { className: "card-title", text: "Track B · Web Planner" }),
+          badge("0 tokens", "success"),
         ],
       }),
-      el("div", { className: "muted", text: data.deep_research.milestone_note }),
-      el("div", { className: "field", children: [el("label", { text: "Project" }), projSelect] }),
-      el("div", { className: "field", children: [el("label", { text: "Goal" }), goalInput] }),
+      el("div", {
+        className: "subtle-meta",
+        text: "Build a grounded prompt for your browser planner and copy in one click.",
+      }),
       el("div", {
         className: "row",
         children: [
           el("button", {
-            className: "btn btn-primary",
-            text: "Generate Track B Prompt (0 tok)",
-            attrs: data.projects.length ? {} : { disabled: "true" },
+            className: data.deep_research.enabled ? "btn btn-secondary" : "btn btn-primary",
+            attrs: { type: "button", ...(data.projects.length ? {} : { disabled: "true" }) },
+            children: [svgIcon("spark", 13), "Generate Prompt"],
             onClick: async () => {
-              const targetSlug = projSelect.value;
-              if (!targetSlug) return;
-              try {
-                const res = await rpc.generateDetourPrompt(targetSlug, goalInput.value);
-                view.detourOutput = res.prompt;
-                setStatus(`Generated Track B prompt for ${res.project_slug}.`);
-              } catch (err) {
-                setStatus("", err instanceof Error ? err.message : String(err));
+              const slug = projSelect.value;
+              if (!slug || !goalInput.value.trim()) {
+                pushToast("Select a project and enter a goal first.", "info");
+                return;
               }
-            },
-          }),
-          el("button", {
-            className: "btn",
-            text: "Launch Track A Deep Research",
-            attrs: data.projects.length ? {} : { disabled: "true" },
-            onClick: () => {
-              const targetSlug = projSelect.value;
-              if (!targetSlug || !goalInput.value.trim()) return;
-              void requestPreview("start_deep_research", {
-                project_slug: targetSlug,
-                goal: goalInput.value.trim(),
-              });
+              try {
+                const res = await rpc.generateDetourPrompt(slug, goalInput.value.trim());
+                view.detourOutput = res.prompt;
+                renderMain();
+                pushToast(`Generated Track B prompt for ${res.project}.`, "success");
+              } catch (err) {
+                pushToast(err instanceof Error ? err.message : String(err), "error");
+              }
             },
           }),
           view.detourOutput
             ? el("button", {
-                className: "btn",
-                text: "Copy Prompt",
-                onClick: async () => {
-                  try {
-                    await navigator.clipboard.writeText(view.detourOutput);
-                    setStatus("Copied Track B prompt to clipboard.");
-                  } catch {
-                    setStatus("Copy blocked by frame; select text from the box below.");
-                  }
-                },
+                className: "btn btn-ghost",
+                attrs: { type: "button" },
+                children: [svgIcon("copy", 13), "Copy"],
+                onClick: () => void copyText(view.detourOutput, "Track B prompt"),
               })
             : null,
         ],
       }),
-      view.detourOutput ? el("pre", { className: "pre-box", text: view.detourOutput }) : null,
     ],
   });
-  wrap.appendChild(genCard);
 
-  if (data.research_jobs.length > 0) {
-    for (const rj of data.research_jobs) {
+  const trackACard = el("div", {
+    className: "subcard",
+    children: [
+      el("div", {
+        className: "row-between",
+        children: [
+          el("span", { className: "card-title", text: "Track A · Deep Research" }),
+          badge(
+            `${data.deep_research.daily_count}/${data.deep_research.daily_job_cap} today`,
+            data.deep_research.enabled ? "accent" : "neutral",
+          ),
+        ],
+      }),
+      el("div", {
+        className: "subtle-meta",
+        text: data.deep_research.enabled
+          ? "API key detected — runs async research, stages Notebook, commits approved plan."
+          : `Set ${data.deep_research.credential_env || "GEMINI_API_KEY"} in environment to enable hands-free Track A.`,
+      }),
+      el("div", {
+        className: "row",
+        children: [
+          el("button", {
+            className: data.deep_research.enabled ? "btn btn-primary" : "btn btn-secondary",
+            attrs: { type: "button", ...(data.projects.length && !view.busy ? {} : { disabled: "true" }) },
+            children: [svgIcon("research", 13), "Launch Deep Research"],
+            onClick: () => {
+              const slug = projSelect.value;
+              const goal = goalInput.value.trim();
+              if (!slug || !goal) {
+                pushToast("Select a project and enter a goal first.", "info");
+                return;
+              }
+              void requestPreview("start_deep_research", { project_slug: slug, goal });
+            },
+          }),
+        ],
+      }),
+    ],
+  });
+
+  leftCol.appendChild(
+    el("div", {
+      className: "card",
+      children: [
+        el("div", { className: "card-title", text: "Research & Plan Intake" }),
+        el("div", { className: "field", children: [el("label", { text: "Project" }), projSelect] }),
+        el("div", { className: "field", children: [el("label", { text: "Goal" }), goalInput] }),
+        el("div", { className: "track-grid", children: [trackBCard, trackACard] }),
+        view.detourOutput
+          ? el("div", {
+              className: "stack",
+              children: [
+                el("div", {
+                  className: "row-between",
+                  children: [
+                    el("span", { className: "section-label", text: "Generated Track B Prompt" }),
+                    el("button", {
+                      className: "btn btn-ghost",
+                      attrs: { type: "button" },
+                      children: [svgIcon("copy", 13), "Copy Prompt"],
+                      onClick: () => void copyText(view.detourOutput, "Track B prompt"),
+                    }),
+                  ],
+                }),
+                el("pre", { className: "pre-box", text: view.detourOutput }),
+              ],
+            })
+          : null,
+      ],
+    }),
+  );
+
+  const visibleJobs = view.selectedProject
+    ? data.research_jobs.filter((j) => j.project_slug === view.selectedProject)
+    : data.research_jobs;
+
+  rightCol.appendChild(
+    el("div", { className: "section-label", text: `Track A Job Queue (${visibleJobs.length})` }),
+  );
+
+  if (!visibleJobs.length) {
+    rightCol.appendChild(
+      emptyState({
+        icon: "research",
+        title: "No Track A research jobs",
+        description: "Async Deep Research jobs launched from the intake panel appear here with live status and reports.",
+      }),
+    );
+  } else {
+    for (const rj of visibleJobs) {
       const active = rj.status === "queued" || rj.status === "in_progress";
-      wrap.appendChild(
+      const tone: BadgeTone = rj.status === "completed" ? "success" : active ? "warn" : "danger";
+      rightCol.appendChild(
         el("div", {
-          className: "card",
+          className: active ? "card card-accent" : "card",
           children: [
             el("div", {
               className: "card-head",
               children: [
-                el("div", { className: "card-title", text: `${rj.job_id} (${rj.project_slug})` }),
-                badge(
-                  rj.status,
-                  rj.status === "completed" ? "success" : active ? "warn" : "danger",
-                ),
+                el("div", {
+                  className: "card-title-group",
+                  children: [
+                    badge(projectTagLookup(data, rj.project_slug), "neutral", { mono: true }),
+                    el("span", { className: "card-title", text: rj.goal.slice(0, 72) }),
+                  ],
+                }),
+                badge(rj.status, tone, { pulse: active }),
               ],
             }),
-            el("div", { className: "muted", text: rj.goal }),
-            rj.error ? el("div", { className: "muted", text: `Error: ${rj.error}` }) : null,
+            el("div", {
+              className: "subtle-meta mono",
+              text: `${rj.job_id} · polls: ${rj.poll_count}${rj.updated_at ? ` · ${formatShortTime(rj.updated_at)}` : ""}`,
+            }),
+            rj.error ? el("div", { className: "error-inline", text: rj.error }) : null,
             el("div", {
               className: "row",
               children: [
                 active
                   ? el("button", {
                       className: "btn btn-primary",
+                      attrs: { type: "button", ...(view.busy ? { disabled: "true" } : {}) },
                       text: "Poll Status",
                       onClick: () => void requestPreview("poll_deep_research", { job_id: rj.job_id }),
                     })
@@ -630,14 +1001,16 @@ function renderResearchTab(data: DashboardState): HTMLElement {
                 active
                   ? el("button", {
                       className: "btn btn-danger",
+                      attrs: { type: "button", ...(view.busy ? { disabled: "true" } : {}) },
                       text: "Cancel",
                       onClick: () => void requestPreview("cancel_deep_research", { job_id: rj.job_id }),
                     })
                   : null,
                 rj.status === "completed"
                   ? el("button", {
-                      className: "btn",
-                      text: "View Report",
+                      className: "btn btn-secondary",
+                      attrs: { type: "button" },
+                      children: [svgIcon("terminal", 13), "View Report"],
                       onClick: () => void openJobLog(rj.job_id),
                     })
                   : null,
@@ -648,29 +1021,40 @@ function renderResearchTab(data: DashboardState): HTMLElement {
       );
     }
   }
-  return wrap;
+
+  split.appendChild(leftCol);
+  split.appendChild(rightCol);
+  return split;
 }
 
+/* ==================== TAB 4: BUILDS & DRAFT PRS ==================== */
+
 function renderBuildsTab(data: DashboardState): HTMLElement {
-  const wrap = el("div", { className: "card-list" });
-  wrap.appendChild(
+  const split = el("div", { className: "grid-split" });
+  const leftCol = el("div", { className: "stack" });
+  const rightCol = el("div", { className: "stack sticky-pane" });
+
+  leftCol.appendChild(
     el("div", {
       className: "card",
       children: [
         el("div", {
-          className: "card-head",
+          className: "row-between",
           children: [
-            el("div", { className: "card-title", text: "Mode 3 Isolated Worktree & Draft PRs" }),
-            badge("Ready", "success"),
-          ],
-        }),
-        el("div", { className: "muted", text: data.mode3_status.milestone_note }),
-        el("div", {
-          className: "row",
-          children: [
+            el("div", {
+              className: "stack",
+              children: [
+                el("div", { className: "card-title", text: "Mode 3 Isolated Builds & Draft PRs" }),
+                el("div", {
+                  className: "muted",
+                  text: "Runs on isolated eco/* worktrees with 4-check pre-push gate. Zero pushes to main.",
+                }),
+              ],
+            }),
             el("button", {
               className: "btn btn-primary",
-              text: "Refresh Merged PRs -> Snapshot",
+              attrs: { type: "button", ...(view.busy ? { disabled: "true" } : {}) },
+              children: [svgIcon("refresh", 13), "Refresh Merged PRs"],
               onClick: () => void requestPreview("refresh_merged_snapshot", {}),
             }),
           ],
@@ -679,216 +1063,596 @@ function renderBuildsTab(data: DashboardState): HTMLElement {
     }),
   );
 
-  for (const b of data.builds) {
-    const tone =
-      b.status === "merged" || b.status === "draft_pr_open"
-        ? "success"
-        : b.status === "running"
-          ? "warn"
-          : "danger";
-    wrap.appendChild(
-      el("div", {
-        className: "card",
-        children: [
-          el("div", {
-            className: "card-head",
-            children: [
-              el("div", { className: "card-title", text: `${b.job_id} (${b.project_slug})` }),
-              badge(b.status, tone),
-            ],
-          }),
-          el("div", {
-            className: "muted",
-            text: `branch=${b.branch} • runner=${b.runner_profile}${b.pr_number ? ` • PR #${b.pr_number}` : ""}${b.merge_commit ? ` • merged ${b.merge_commit}` : ""}`,
-          }),
-          b.error ? el("div", { className: "muted", text: `Error: ${b.error}` }) : null,
-          el("div", {
-            className: "row",
-            children: [
-              el("button", {
-                className: "btn",
-                text: "Tail Log",
-                onClick: () => void openJobLog(b.job_id),
-              }),
-            ],
-          }),
-        ],
+  const visibleBuilds = view.selectedProject
+    ? data.builds.filter((b) => b.project_slug === view.selectedProject)
+    : data.builds;
+
+  if (!visibleBuilds.length) {
+    leftCol.appendChild(
+      emptyState({
+        icon: "builds",
+        title: "No Mode 3 builds yet",
+        description: "Approve a plan in the Inbox tab to launch an isolated branch build and Draft PR.",
+        actionLabel: "Go to Inbox",
+        onAction: () => void switchTab("inbox"),
       }),
     );
+  } else {
+    for (const b of visibleBuilds) {
+      const isActive = b.status === "running";
+      const tone: BadgeTone =
+        b.status === "merged" || b.status === "draft_pr_open" || b.status === "verified_local"
+          ? "success"
+          : isActive
+            ? "warn"
+            : "danger";
+      leftCol.appendChild(
+        el("div", {
+          className: b.status === "draft_pr_open" || isActive ? "card card-accent" : "card",
+          children: [
+            el("div", {
+              className: "card-head",
+              children: [
+                el("div", {
+                  className: "card-title-group",
+                  children: [
+                    badge(projectTagLookup(data, b.project_slug), "neutral", { mono: true }),
+                    el("span", { className: "card-title mono", text: b.branch }),
+                  ],
+                }),
+                badge(b.status, tone, { pulse: isActive }),
+              ],
+            }),
+            el("div", {
+              className: "row",
+              children: [
+                badge(b.runner_profile, "neutral"),
+                b.pr_number ? badge(`PR #${b.pr_number}`, "accent", { mono: true }) : null,
+                b.merge_commit ? badge(`merged ${b.merge_commit.slice(0, 7)}`, "success", { mono: true }) : null,
+                b.updated_at ? el("span", { className: "subtle-meta", text: formatShortTime(b.updated_at) }) : null,
+              ],
+            }),
+            b.error ? el("div", { className: "error-inline", text: b.error }) : null,
+            el("div", {
+              className: "row",
+              children: [
+                el("button", {
+                  className: view.jobLogId === b.job_id ? "btn btn-primary" : "btn btn-secondary",
+                  attrs: { type: "button" },
+                  children: [svgIcon("terminal", 13), "View Log"],
+                  onClick: () => void openJobLog(b.job_id),
+                }),
+              ],
+            }),
+          ],
+        }),
+      );
+    }
   }
 
+  // Right Pane: Bounded Monospace Log Viewer (<= 32 KiB/slice)
   const jobInput = el("input", {
-    attrs: { type: "text", placeholder: "job-id (optional log tail)" },
+    className: "input",
+    attrs: { type: "text", placeholder: "Enter job-id to inspect log..." },
   }) as HTMLInputElement;
   jobInput.value = view.jobLogId;
   jobInput.addEventListener("input", () => {
     view.jobLogId = jobInput.value.trim();
   });
 
-  wrap.appendChild(
+  const isTailing = logTimer !== null;
+  rightCol.appendChild(
     el("div", {
       className: "card",
       children: [
-        el("div", { className: "card-title", text: "Bounded Job Log Tail (<= 32 KiB/slice)" }),
         el("div", {
-          className: "row",
+          className: "row-between",
           children: [
-            jobInput,
-            el("button", {
-              className: "btn",
-              text: "Tail Log",
-              onClick: async () => {
-                if (!view.jobLogId) return;
-                await openJobLog(view.jobLogId);
-              },
+            el("div", {
+              className: "card-title-group",
+              children: [
+                svgIcon("terminal", 14),
+                el("span", {
+                  className: "card-title",
+                  text: view.jobLogId ? `Log · ${view.jobLogId}` : "Job Log Viewer",
+                }),
+              ],
+            }),
+            el("div", {
+              className: "row",
+              children: [
+                isTailing ? badge("Auto-tailing (3s)", "warn", { pulse: true }) : null,
+                view.jobLogText
+                  ? el("button", {
+                      className: "btn btn-ghost btn-icon",
+                      attrs: { type: "button", "aria-label": "Copy log", title: "Copy log" },
+                      children: [svgIcon("copy", 13)],
+                      onClick: () => void copyText(view.jobLogText, "job log"),
+                    })
+                  : null,
+                view.jobLogText
+                  ? el("button", {
+                      className: "btn btn-ghost btn-icon",
+                      attrs: { type: "button", "aria-label": "Clear log", title: "Clear log" },
+                      children: [svgIcon("close", 13)],
+                      onClick: () => {
+                        view.jobLogId = "";
+                        view.jobLogOffset = 0;
+                        view.jobLogText = "";
+                        stopLogPolling();
+                        renderMain();
+                      },
+                    })
+                  : null,
+              ],
             }),
           ],
         }),
-        view.jobLogText ? el("pre", { className: "pre-box", text: view.jobLogText }) : null,
+        el("pre", {
+          className: "log-viewer",
+          attrs: { id: "ge-log-viewer" },
+          text: view.jobLogText || "Select any build or research job to inspect bounded logs (<= 32 KiB/slice).",
+        }),
+        el("div", {
+          className: "row",
+          children: [
+            el("div", { className: "field", attrs: { style: "flex:1 1 160px" }, children: [jobInput] }),
+            el("button", {
+              className: "btn btn-secondary",
+              attrs: { type: "button" },
+              text: "Tail",
+              onClick: () => void openJobLog(jobInput.value),
+            }),
+          ],
+        }),
       ],
     }),
   );
+
+  split.appendChild(leftCol);
+  split.appendChild(rightCol);
+  return split;
+}
+
+/* ==================== TAB 5: SETTINGS ==================== */
+
+function renderSettingsTab(data: DashboardState): HTMLElement {
+  const wrap = el("div", { className: "stack" });
+  const grid = el("div", { className: "grid-settings" });
+
+  // Card 1: Hub Polling Cadence (Segmented Control)
+  const pollControl = segmentedControl<PollInterval>({
+    ariaLabel: "Hub polling interval",
+    value: data.poll_interval,
+    disabled: view.busy,
+    options: [
+      { value: "1m", label: "1m" },
+      { value: "5m", label: "5m" },
+      { value: "15m", label: "15m" },
+      { value: "manual", label: "Manual" },
+    ],
+    onChange: (next) => {
+      void requestPreview("set_poll_interval", { interval: next });
+    },
+  });
+
+  grid.appendChild(
+    el("div", {
+      className: "card",
+      children: [
+        el("div", {
+          className: "card-head",
+          children: [
+            el("span", { className: "card-title", text: "Hub Polling Cadence" }),
+            badge(formatCadenceLabel(data.poll_interval), "accent"),
+          ],
+        }),
+        pollControl,
+        el("div", {
+          className: "muted",
+          text: "Dual-ETag HTTP 304 polling spends 0 AI tokens on idle ticks and automatically updates your installed hub-watcher sidecar cadence without touching config.json.",
+        }),
+      ],
+    }),
+  );
+
+  // Card 2: Optional Small Helper (Segmented Controls + Progressive Disclosure)
+  if (!view.helperDraft) {
+    syncHelperDraftFromData(data, true);
+  }
+  const draft = view.helperDraft!;
+  const savedHelper = data.small_helper;
+  const helperChanged =
+    draft.mode !== savedHelper.mode ||
+    draft.provider !== savedHelper.provider ||
+    draft.endpoint !== savedHelper.endpoint ||
+    draft.model_id !== savedHelper.model_id ||
+    draft.credential_env !== savedHelper.credential_env;
+
+  const modeSeg = segmentedControl<"off" | "triage_preview">({
+    ariaLabel: "Small helper mode",
+    value: draft.mode,
+    disabled: view.busy,
+    options: [
+      { value: "off", label: "Off (0 tok)" },
+      { value: "triage_preview", label: "On (Triage & Preview)" },
+    ],
+    onChange: (next) => {
+      draft.mode = next;
+      draft.dirty = true;
+      renderMain();
+    },
+  });
+
+  const helperChildren: Array<Node | null> = [
+    el("div", {
+      className: "card-head",
+      children: [
+        el("span", { className: "card-title", text: "Optional Small Helper" }),
+        badge(
+          draft.mode === "off"
+            ? "Off (0 tok)"
+            : savedHelper.credential_present
+              ? "Key detected"
+              : "Keyless / Unset",
+          draft.mode === "off" ? "neutral" : savedHelper.credential_present ? "success" : "warn",
+        ),
+      ],
+    }),
+    modeSeg,
+  ];
+
+  if (draft.mode === "triage_preview") {
+    const providerSeg = segmentedControl<"openai_compatible" | "cloud_fast_tier">({
+      ariaLabel: "Small helper provider",
+      value: draft.provider,
+      compact: true,
+      disabled: view.busy,
+      options: [
+        { value: "openai_compatible", label: "OpenAI-Compatible" },
+        { value: "cloud_fast_tier", label: "Cloud Fast Tier" },
+      ],
+      onChange: (next) => {
+        draft.provider = next;
+        draft.dirty = true;
+        renderMain();
+      },
+    });
+
+    const endpointInput = el("input", {
+      className: "input",
+      attrs: { type: "text", placeholder: "https://openrouter.ai/api/v1 or http://127.0.0.1:11434/v1" },
+    }) as HTMLInputElement;
+    endpointInput.value = draft.endpoint;
+    endpointInput.addEventListener("input", () => {
+      draft.endpoint = endpointInput.value;
+      draft.dirty = true;
+    });
+
+    const modelInput = el("input", {
+      className: "input",
+      attrs: { type: "text", placeholder: "e.g. openrouter/... or local model id" },
+    }) as HTMLInputElement;
+    modelInput.value = draft.model_id;
+    modelInput.addEventListener("input", () => {
+      draft.model_id = modelInput.value;
+      draft.dirty = true;
+    });
+
+    const envInput = el("input", {
+      className: "input mono",
+      attrs: { type: "text", placeholder: "ECOSYSTEM_HELPER_KEY (env var name only)" },
+    }) as HTMLInputElement;
+    envInput.value = draft.credential_env;
+    envInput.addEventListener("input", () => {
+      draft.credential_env = envInput.value;
+      draft.dirty = true;
+    });
+
+    helperChildren.push(
+      el("div", { className: "field", children: [el("label", { text: "Provider" }), providerSeg] }),
+      el("div", { className: "field", children: [el("label", { text: "Endpoint URL" }), endpointInput] }),
+      el("div", { className: "field", children: [el("label", { text: "Model ID" }), modelInput] }),
+      el("div", {
+        className: "field",
+        children: [
+          el("label", { text: "API Key Env Var Name" }),
+          envInput,
+          el("div", {
+            className: "subtle-meta",
+            text: "Environment variable name only — never paste raw API keys.",
+          }),
+        ],
+      }),
+    );
+  } else {
+    helperChildren.push(
+      el("div", {
+        className: "muted",
+        text: "Disabled by default (0 tokens). Structured plans bypass the helper automatically even when enabled.",
+      }),
+    );
+  }
+
+  if (draft.mode === "triage_preview" || helperChanged) {
+    helperChildren.push(
+      el("div", {
+        className: "row",
+        children: [
+          el("button", {
+            className: "btn btn-primary",
+            attrs: { type: "button", ...(view.busy ? { disabled: "true" } : {}) },
+            text: "Save Helper Settings",
+            onClick: () => {
+              void requestPreview("configure_helper", {
+                mode: draft.mode,
+                provider: draft.provider,
+                endpoint: draft.endpoint.trim(),
+                model_id: draft.model_id.trim(),
+                credential_env: draft.credential_env.trim(),
+              });
+            },
+          }),
+          helperChanged
+            ? el("button", {
+                className: "btn btn-ghost",
+                attrs: { type: "button" },
+                text: "Reset",
+                onClick: () => {
+                  syncHelperDraftFromData(data, true);
+                  renderMain();
+                },
+              })
+            : null,
+        ],
+      }),
+    );
+  }
+
+  grid.appendChild(el("div", { className: "card", children: helperChildren }));
+  wrap.appendChild(grid);
+
+  // Full-width collapsible Technical Diagnostics footer (progressive disclosure)
+  const diagRows: Array<[string, string]> = [
+    ["Version / Milestone", data.milestone],
+    ["CAS State Revision", String(data.state_revision)],
+    ["Registry SHA-256", data.projects_json_sha256.slice(0, 16)],
+    ["Shared State Dir", data.state_dir],
+    ["Registry Path", data.registry_path],
+    ["Last Poll Event", data.poll_status.last_event_ts || "(none yet)"],
+    ["Total Poll Events", String(data.poll_status.total_events)],
+  ];
+
+  const diagDetails = el("details", {
+    className: "collapsible-panel",
+    attrs: view.diagOpen ? { open: "true" } : {},
+    children: [
+      el("summary", {
+        children: [
+          el("span", {
+            className: "row",
+            children: [
+              svgIcon("chevron", 14, "collapsible-chevron"),
+              "Technical Diagnostics",
+            ],
+          }),
+          badge(`rev ${data.state_revision}`, "neutral", { mono: true }),
+        ],
+      }),
+      el("div", {
+        className: "collapsible-body",
+        children: [
+          el("div", {
+            className: "diag-grid",
+            children: diagRows.map(([k, v]) =>
+              el("div", {
+                className: "diag-row",
+                children: [
+                  el("span", { className: "diag-key", text: k }),
+                  el("span", { className: "diag-val", text: v }),
+                ],
+              }),
+            ),
+          }),
+        ],
+      }),
+    ],
+  }) as HTMLDetailsElement;
+  diagDetails.addEventListener("toggle", () => {
+    view.diagOpen = diagDetails.open;
+  });
+  wrap.appendChild(diagDetails);
+
   return wrap;
 }
 
-function renderSettingsTab(data: DashboardState): HTMLElement {
-  const wrap = el("div", { className: "card-list" });
+/* ==================== ACCESSIBLE CONFIRMATION MODAL ==================== */
 
-  const intervalSelect = el("select", {
-    attrs: { "aria-label": "Polling cadence" },
+function renderModal(): void {
+  clearEl(modalMount);
+  const p = view.pendingApproval;
+  if (!p) return;
+
+  const isDanger = DANGER_ACTIONS.has(p.action);
+  const confirmBtn = el("button", {
+    className: isDanger ? "btn btn-danger-solid" : "btn btn-primary",
+    attrs: { type: "button", ...(view.busy ? { disabled: "true" } : {}) },
+    text: view.busy ? "Applying…" : "Confirm & Apply",
+    onClick: () => void confirmPending(),
+  }) as HTMLButtonElement;
+
+  const cancelBtn = el("button", {
+    className: "btn btn-secondary",
+    attrs: { type: "button", ...(view.busy ? { disabled: "true" } : {}) },
+    text: "Cancel",
+    onClick: () => closeModal(true),
+  }) as HTMLButtonElement;
+
+  const closeBtn = el("button", {
+    className: "btn btn-ghost btn-icon",
+    attrs: { type: "button", "aria-label": "Cancel" },
+    children: [svgIcon("close", 15)],
+    onClick: () => closeModal(true),
+  }) as HTMLButtonElement;
+
+  const dialog = el("div", {
+    className: "modal-dialog",
+    attrs: {
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-labelledby": "ge-modal-title",
+      "aria-describedby": "ge-modal-desc",
+    },
     children: [
-      el("option", { text: "Every 1 min (default)", attrs: { value: "1m" } }),
-      el("option", { text: "Every 5 min", attrs: { value: "5m" } }),
-      el("option", { text: "Every 15 min", attrs: { value: "15m" } }),
-      el("option", { text: "Manual only", attrs: { value: "manual" } }),
+      el("div", {
+        className: "modal-head",
+        children: [
+          el("div", {
+            className: "modal-title-wrap",
+            children: [
+              svgIcon(isDanger ? "warn" : "check", 16),
+              el("h2", {
+                className: "modal-title",
+                attrs: { id: "ge-modal-title" },
+                text: "Confirm Action",
+              }),
+            ],
+          }),
+          closeBtn,
+        ],
+      }),
+      el("p", {
+        className: "modal-summary",
+        attrs: { id: "ge-modal-desc" },
+        text: p.summary,
+      }),
+      el("div", {
+        className: "modal-meta",
+        text: `Single-use token · expires ${formatExpiryClock(p.expires_at)}`,
+      }),
+      el("div", {
+        className: "modal-actions",
+        children: [cancelBtn, confirmBtn],
+      }),
     ],
-  }) as HTMLSelectElement;
-  intervalSelect.value = data.poll_interval;
-  intervalSelect.addEventListener("change", () => {
-    const next = intervalSelect.value as PollInterval;
-    if (next !== data.poll_interval) {
-      void requestPreview("set_poll_interval", { interval: next });
+  });
+
+  const backdrop = el("div", {
+    className: "modal-backdrop",
+    children: [dialog],
+  });
+
+  backdrop.addEventListener("click", (ev) => {
+    if (ev.target === backdrop && !view.busy) {
+      closeModal(true);
     }
   });
 
-  wrap.appendChild(
-    el("div", {
-      className: "card",
-      children: [
-        el("div", {
-          className: "card-head",
-          children: [
-            el("div", { className: "card-title", text: "Polling Cadence & State Integrity" }),
-            badge(`rev ${data.state_revision}`, "neutral"),
-          ],
-        }),
-        el("div", { className: "field", children: [el("label", { text: "Hub Poll Interval (auto-syncs installed hub-watcher sidecar)" }), intervalSelect] }),
-        el("div", {
-          className: "muted",
-          text: `Shared state: ${data.state_dir} • Registry SHA256: ${data.projects_json_sha256.slice(0, 12)}`,
-        }),
-      ],
-    }),
-  );
+  dialog.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && !view.busy) {
+      ev.preventDefault();
+      closeModal(true);
+      return;
+    }
+    if (ev.key === "Tab") {
+      const focusables = [closeBtn, cancelBtn, confirmBtn].filter((b) => !b.disabled);
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (ev.shiftKey && document.activeElement === first) {
+        ev.preventDefault();
+        last.focus();
+      } else if (!ev.shiftKey && document.activeElement === last) {
+        ev.preventDefault();
+        first.focus();
+      }
+    }
+  });
 
-  const helper = data.small_helper;
-  const helperMode = el("select", {
-    children: [
-      el("option", { text: "Off (0 tokens)", attrs: { value: "off" } }),
-      el("option", { text: "Triage & Preview", attrs: { value: "triage_preview" } }),
-    ],
-  }) as HTMLSelectElement;
-  helperMode.value = helper.mode;
+  modalMount.appendChild(backdrop);
 
-  const helperProvider = el("select", {
-    children: [
-      el("option", { text: "OpenAI-Compatible (OpenRouter/Ollama/llama.cpp)", attrs: { value: "openai_compatible" } }),
-      el("option", { text: "Cloud Fast Tier", attrs: { value: "cloud_fast_tier" } }),
-    ],
-  }) as HTMLSelectElement;
-  helperProvider.value = helper.provider;
-
-  const endpointInput = el("input", {
-    attrs: { type: "text", placeholder: "https://openrouter.ai/api/v1 or http://127.0.0.1:11434/v1" },
-  }) as HTMLInputElement;
-  endpointInput.value = helper.endpoint;
-
-  const modelInput = el("input", {
-    attrs: { type: "text", placeholder: "model-id (e.g. openrouter/... or local model)" },
-  }) as HTMLInputElement;
-  modelInput.value = helper.model_id;
-
-  const envInput = el("input", {
-    attrs: { type: "text", placeholder: "ENV_VAR_NAME ONLY (e.g. ECOSYSTEM_HELPER_KEY)" },
-  }) as HTMLInputElement;
-  envInput.value = helper.credential_env;
-
-  wrap.appendChild(
-    el("div", {
-      className: "card",
-      children: [
-        el("div", {
-          className: "card-head",
-          children: [
-            el("div", { className: "card-title", text: "Optional Pluggable Small Helper (Env-Var Auth Only)" }),
-            badge(
-              helper.mode === "off"
-                ? "Off (0 tokens)"
-                : helper.credential_present
-                  ? `${helper.provider} (key set)`
-                  : `${helper.provider} (keyless/unset)`,
-              helper.mode === "off" ? "neutral" : helper.credential_present ? "success" : "warn",
-            ),
-          ],
-        }),
-        el("div", { className: "field", children: [el("label", { text: "Helper Mode" }), helperMode] }),
-        el("div", { className: "field", children: [el("label", { text: "Provider" }), helperProvider] }),
-        el("div", { className: "field", children: [el("label", { text: "Endpoint URL" }), endpointInput] }),
-        el("div", { className: "field", children: [el("label", { text: "Model ID" }), modelInput] }),
-        el("div", { className: "field", children: [el("label", { text: "API Key Env Var Name" }), envInput] }),
-        el("div", {
-          className: "row",
-          children: [
-            el("button", {
-              className: "btn btn-primary",
-              text: "Save Helper Settings",
-              onClick: () => {
-                void requestPreview("configure_helper", {
-                  mode: helperMode.value,
-                  provider: helperProvider.value,
-                  endpoint: endpointInput.value.trim(),
-                  model_id: modelInput.value.trim(),
-                  credential_env: envInput.value.trim(),
-                });
-              },
-            }),
-          ],
-        }),
-      ],
-    }),
-  );
-
-  return wrap;
+  if (activeModalApprovalId !== p.approval_id) {
+    activeModalApprovalId = p.approval_id;
+    window.requestAnimationFrame(() => {
+      (isDanger ? cancelBtn : confirmBtn).focus();
+    });
+  }
 }
 
-function render(): void {
-  clearEl(rootEl);
-  const shell = el("div", { className: "shell" });
+/* ==================== MAIN EXECUTIVE SHELL ==================== */
 
+function renderSkeleton(): HTMLElement {
+  return el("div", {
+    className: "stack",
+    children: [
+      el("div", {
+        className: "kpi-grid",
+        children: [
+          el("div", { className: "skeleton-box skeleton-kpi" }),
+          el("div", { className: "skeleton-box skeleton-kpi" }),
+          el("div", { className: "skeleton-box skeleton-kpi" }),
+          el("div", { className: "skeleton-box skeleton-kpi" }),
+        ],
+      }),
+      el("div", {
+        className: "grid-projects",
+        children: [
+          el("div", { className: "skeleton-box skeleton-card" }),
+          el("div", { className: "skeleton-box skeleton-card" }),
+        ],
+      }),
+    ],
+  });
+}
+
+function renderMain(): void {
+  clearEl(mainMount);
   const data = view.data;
-  const metaText = data
-    ? `${data.milestone} • poll ${data.poll_interval} • rev ${data.state_revision}`
-    : "Connecting to google-ecosystem MCP...";
 
-  shell.appendChild(
-    el("div", {
+  // Compute global KPI metrics
+  const readyCount = data ? data.inbox_notes.filter((n) => n.status === "approved").length : 0;
+  const openDraftPrCount = data ? data.builds.filter((b) => b.status === "draft_pr_open").length : 0;
+  const activeResearchCount = data
+    ? data.research_jobs.filter((r) => r.status === "queued" || r.status === "in_progress").length
+    : 0;
+  const quarantinedTotal = data ? data.quarantined.length : 0;
+
+  // 1. Calm Executive Header
+  const hasErrorToast = view.toasts.some((t) => t.tone === "error");
+  const healthTone: BadgeTone = hasErrorToast
+    ? "danger"
+    : view.busy || quarantinedTotal > 0 || activeResearchCount > 0
+      ? "warn"
+      : "success";
+  const lastSyncLabel = data?.poll_status.last_event_ts
+    ? `Synced ${formatShortTime(data.poll_status.last_event_ts)}`
+    : data
+      ? "Ready · 0 tok idle"
+      : "Connecting…";
+
+  mainMount.appendChild(
+    el("header", {
       className: "topbar",
       children: [
         el("div", {
-          className: "title-wrap",
+          className: "brand-block",
           children: [
-            el("h1", { className: "title", text: "Google Ecosystem" }),
-            el("div", { className: "meta-line", text: metaText }),
+            el("div", {
+              className: "brand-row",
+              children: [
+                el("h1", { className: "title", text: "Google Ecosystem" }),
+                data ? el("span", { className: "cadence-pill", text: formatCadenceLabel(data.poll_interval) }) : null,
+              ],
+            }),
+            el("div", {
+              className: "status-line",
+              children: [
+                el("span", {
+                  className: `status-dot dot-${healthTone}${view.syncing || activeResearchCount > 0 ? " pulse" : ""}`,
+                }),
+                el("span", { text: view.syncing ? "Polling Hub…" : lastSyncLabel }),
+              ],
+            }),
           ],
         }),
         el("div", {
@@ -896,14 +1660,22 @@ function render(): void {
           children: [
             el("button", {
               className: "btn btn-primary",
-              text: view.busy ? "Working..." : "Sync Now",
-              attrs: view.busy ? { disabled: "true" } : {},
+              attrs: { type: "button", ...(view.busy ? { disabled: "true" } : {}) },
+              children: [
+                svgIcon("sync", 14, view.syncing ? "spin" : ""),
+                view.syncing ? "Syncing…" : "Sync Now",
+              ],
               onClick: () => void runSyncNow(),
             }),
             el("button", {
-              className: "btn",
-              text: "Refresh",
-              attrs: view.busy ? { disabled: "true" } : {},
+              className: "btn btn-secondary btn-icon",
+              attrs: {
+                type: "button",
+                "aria-label": "Refresh state",
+                title: "Refresh state",
+                ...(view.busy ? { disabled: "true" } : {}),
+              },
+              children: [svgIcon("refresh", 14)],
               onClick: () => void refreshState(false),
             }),
           ],
@@ -912,117 +1684,207 @@ function render(): void {
     }),
   );
 
-  const tabDefs: Array<{ id: TabId; label: string }> = [
-    { id: "projects", label: `Projects (${data?.projects.length ?? 0})` },
-    { id: "inbox", label: `Inbox (${data?.inbox_notes.length ?? 0})` },
-    { id: "research", label: `Research (${data?.research_jobs?.length ?? 0})` },
-    { id: "builds", label: `Builds & PRs (${data?.builds?.length ?? 0})` },
-    { id: "settings", label: "Settings" },
+  if (!data) {
+    mainMount.appendChild(renderSkeleton());
+    return;
+  }
+
+  // 2. 4 Clickable KPI Tiles
+  const kpiDefs: Array<{
+    tab: TabId;
+    icon: IconName;
+    label: string;
+    value: string;
+    sub: string;
+    highlight?: string;
+    pulse?: boolean;
+  }> = [
+    {
+      tab: "projects",
+      icon: "projects",
+      label: "Projects",
+      value: String(data.projects.length),
+      sub: view.selectedProject ? `Filtered: ${projectTagLookup(data, view.selectedProject)}` : "Registered",
+    },
+    {
+      tab: "inbox",
+      icon: "inbox",
+      label: "Ready Plans",
+      value: String(readyCount),
+      sub: readyCount > 0 ? "Needs decision" : "All clear",
+      highlight: readyCount > 0 ? "kpi-warn" : "",
+    },
+    {
+      tab: "builds",
+      icon: "builds",
+      label: "Open Draft PRs",
+      value: String(openDraftPrCount),
+      sub: `${data.builds.length} total builds`,
+      highlight: openDraftPrCount > 0 ? "kpi-accent" : "",
+    },
+    {
+      tab: "research",
+      icon: "research",
+      label: "Research Today",
+      value: `${data.deep_research.daily_count}/${data.deep_research.daily_job_cap}`,
+      sub: activeResearchCount > 0 ? `${activeResearchCount} active` : data.deep_research.enabled ? "Track A ready" : "Track B (0 tok)",
+      pulse: activeResearchCount > 0,
+    },
   ];
 
-  const tabsRow = el("div", { className: "tabs" });
-  for (const t of tabDefs) {
-    tabsRow.appendChild(
+  const kpiGrid = el("div", { className: "kpi-grid" });
+  for (const k of kpiDefs) {
+    const isCurrent = view.activeTab === k.tab;
+    kpiGrid.appendChild(
       el("button", {
-        className: view.activeTab === t.id ? "tab-btn active" : "tab-btn",
-        text: t.label,
-        onClick: () => void switchTab(t.id),
-      }),
-    );
-  }
-  shell.appendChild(tabsRow);
-
-  if (view.error) {
-    shell.appendChild(
-      el("div", {
-        className: "banner banner-danger",
-        children: [el("div", { text: view.error })],
-      }),
-    );
-  } else if (view.notice) {
-    shell.appendChild(
-      el("div", {
-        className: "banner",
-        children: [el("div", { text: view.notice })],
-      }),
-    );
-  }
-
-  if (view.pendingApproval) {
-    const p = view.pendingApproval;
-    shell.appendChild(
-      el("div", {
-        className: "banner",
+        className: `kpi-tile${isCurrent ? " active" : ""}${k.highlight ? ` ${k.highlight}` : ""}`,
+        attrs: { type: "button", "aria-current": isCurrent ? "page" : "false" },
         children: [
-          el("div", { className: "card-title", text: `Confirm action: ${p.summary}` }),
           el("div", {
-            className: "muted",
-            text: `CAS rev=${p.state_revision} • expires ${p.expires_at}`,
+            className: "kpi-head",
+            children: [
+              el("span", { className: "kpi-label", text: k.label }),
+              svgIcon(k.icon, 14),
+            ],
           }),
           el("div", {
-            className: "drawer-actions",
+            className: "kpi-value-row",
             children: [
-              el("button", {
-                className: "btn btn-primary",
-                text: "Confirm & Apply",
-                onClick: () => void confirmPending(),
-              }),
-              el("button", {
-                className: "btn",
-                text: "Cancel",
-                onClick: () => {
-                  view.pendingApproval = null;
-                  render();
-                },
+              el("span", { className: "kpi-value", text: k.value }),
+              el("span", {
+                className: "kpi-sub",
+                children: [
+                  k.pulse ? el("span", { className: "status-dot dot-warn pulse", attrs: { style: "margin-right:4px" } }) : null,
+                  k.sub,
+                ],
               }),
             ],
           }),
         ],
+        onClick: () => void switchTab(k.tab),
+      }),
+    );
+  }
+  mainMount.appendChild(kpiGrid);
+
+  // 3. Segmented Tab Bar + Project Filter Pill
+  const tabDefs: Array<{ id: TabId; icon: IconName; label: string; count: number }> = [
+    { id: "projects", icon: "projects", label: "Projects", count: data.projects.length },
+    { id: "inbox", icon: "inbox", label: "Inbox", count: readyCount },
+    { id: "research", icon: "research", label: "Research", count: activeResearchCount },
+    { id: "builds", icon: "builds", label: "Builds & PRs", count: openDraftPrCount },
+    { id: "settings", icon: "settings", label: "Settings", count: 0 },
+  ];
+
+  const tabStrip = el("div", {
+    className: "tab-strip",
+    attrs: { role: "tablist", "aria-label": "Dashboard sections" },
+  });
+  for (const t of tabDefs) {
+    const active = view.activeTab === t.id;
+    tabStrip.appendChild(
+      el("button", {
+        className: active ? "tab-btn active" : "tab-btn",
+        attrs: { type: "button", role: "tab", "aria-selected": active ? "true" : "false" },
+        children: [
+          svgIcon(t.icon, 13),
+          t.label,
+          t.count > 0 ? el("span", { className: "tab-count", text: String(t.count) }) : null,
+        ],
+        onClick: () => void switchTab(t.id),
       }),
     );
   }
 
-  if (!data) {
-    shell.appendChild(el("div", { className: "card", text: "Loading dashboard state..." }));
-  } else if (view.activeTab === "projects") {
-    shell.appendChild(renderProjectsTab(data));
-  } else if (view.activeTab === "inbox") {
-    shell.appendChild(renderInboxTab(data));
-  } else if (view.activeTab === "research") {
-    shell.appendChild(renderResearchTab(data));
-  } else if (view.activeTab === "builds") {
-    shell.appendChild(renderBuildsTab(data));
-  } else {
-    shell.appendChild(renderSettingsTab(data));
-  }
+  const filterSelect = el("select", {
+    className: view.selectedProject ? "filter-pill filtered" : "filter-pill",
+    attrs: { "aria-label": "Filter by project" },
+    children: [
+      el("option", { text: "All Projects", attrs: { value: "" } }),
+      ...data.projects.map((p) =>
+        el("option", { text: `${p.tag} · ${p.project}`, attrs: { value: p.slug } }),
+      ),
+    ],
+  }) as HTMLSelectElement;
+  filterSelect.value = view.selectedProject;
+  filterSelect.addEventListener("change", () => {
+    void setSelectedProject(filterSelect.value);
+  });
 
-  rootEl.appendChild(shell);
+  const filterWrap = el("div", {
+    className: "filter-wrap",
+    children: [
+      filterSelect,
+      view.selectedProject
+        ? el("button", {
+            className: "btn btn-ghost btn-icon",
+            attrs: { type: "button", "aria-label": "Clear project filter", title: "Clear filter" },
+            children: [svgIcon("close", 13)],
+            onClick: () => void setSelectedProject(""),
+          })
+        : null,
+    ],
+  });
+
+  mainMount.appendChild(
+    el("nav", {
+      className: "nav-bar",
+      attrs: { "aria-label": "Dashboard navigation" },
+      children: [tabStrip, filterWrap],
+    }),
+  );
+
+  // 4. Active Tab Content
+  const panel = el("main", { attrs: { role: "tabpanel" } });
+  if (view.activeTab === "projects") {
+    panel.appendChild(renderProjectsTab(data));
+  } else if (view.activeTab === "inbox") {
+    panel.appendChild(renderInboxTab(data));
+  } else if (view.activeTab === "research") {
+    panel.appendChild(renderResearchTab(data));
+  } else if (view.activeTab === "builds") {
+    panel.appendChild(renderBuildsTab(data));
+  } else {
+    panel.appendChild(renderSettingsTab(data));
+  }
+  mainMount.appendChild(panel);
 }
 
-// Register all handlers BEFORE calling app.connect() so zero initial messages are missed.
+/* ==================== MCP APP LIFECYCLE ==================== */
+
 app.ontoolinput = ({ arguments: args }) => {
   if (args && typeof args.project_slug === "string") {
     view.selectedProject = args.project_slug;
   }
-  render();
+  if (
+    args &&
+    typeof args.tab === "string" &&
+    ["projects", "inbox", "research", "builds", "settings"].includes(args.tab)
+  ) {
+    view.activeTab = args.tab as TabId;
+  }
+  renderMain();
 };
 
 app.ontoolresult = (result) => {
   const payload = result?.structuredContent as DashboardState | undefined;
   if (payload && Array.isArray(payload.projects)) {
     initializedFromResult = true;
+    initialResultWasFiltered = Boolean(payload.selected_project);
     view.data = payload;
+    syncHelperDraftFromData(payload);
     view.activeTab = payload.active_tab || view.activeTab;
     view.selectedProject = payload.selected_project || view.selectedProject;
     updateLogPolling();
-    render();
+    renderMain();
   }
 };
 
 app.ontoolcancelled = () => {
   view.busy = false;
-  view.notice = "Tool call cancelled.";
-  render();
+  view.syncing = false;
+  pushToast("Tool call cancelled.", "info");
+  renderMain();
 };
 
 app.onhostcontextchanged = (ctx) => {
@@ -1030,7 +1892,7 @@ app.onhostcontextchanged = (ctx) => {
 };
 
 async function boot(): Promise<void> {
-  render();
+  renderMain();
   try {
     await app.connect();
     applyThemeContext(app.getHostContext());
@@ -1038,8 +1900,8 @@ async function boot(): Promise<void> {
       await refreshState(true);
     }
   } catch (err) {
-    view.error = err instanceof Error ? err.message : String(err);
-    render();
+    pushToast(err instanceof Error ? err.message : String(err), "error");
+    renderMain();
   }
 }
 
